@@ -16,11 +16,11 @@
     "android:build": "node scripts/android-build.mjs"
   },
   "dependencies": {
-    "@capacitor/android": "8.6.0",
-    "@capacitor/core": "8.6.0",
+    "@capacitor/android": "8.6.2",
+    "@capacitor/core": "8.6.2",
     "@fontsource/baloo-2": "5.3.0",
     "@fontsource/nunito": "5.3.0",
-    "@sentry/browser": "11.10.0",
+    "@sentry/browser": "11.17.0",
     "three": "0.187.0"
   },
   "devDependencies": {
