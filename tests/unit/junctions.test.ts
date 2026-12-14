@@ -54,8 +54,10 @@ describe('junctions (NAV-2, NAV-3)', () => {
         expect(p, e.to).toBeDefined();
         expect(e.to).not.toBe('Roundabout');
         expect(e.d).toBeGreaterThan(0);
-        expect(e.d).toBeLessThanOrEqual(800);
-        expect(Math.hypot(p!.x - j.x, p!.y - j.y)).toBeGreaterThan(60);
+        // The build's limits, set at the old 65% scale and kept in real metres since (WALK_MAX, NOT_HERE).
+        const real = zone.scale / 0.65;
+        expect(e.d).toBeLessThanOrEqual(800 * real);
+        expect(Math.hypot(p!.x - j.x, p!.y - j.y)).toBeGreaterThan(60 * real);
         const bearing = (Math.atan2(p!.y - j.y, p!.x - j.x) * 180) / Math.PI;
         expect(angle(bearing, e.h), `${j.plates.join(' / ')} → ${e.to}`).toBeLessThan(100);
       }

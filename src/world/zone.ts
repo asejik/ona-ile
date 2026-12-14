@@ -102,6 +102,10 @@ export interface Zone {
   potholes: ZonePothole[];
   /** Null for flat zones (built without an overrides file). */
   terrain: ZoneTerrain | null;
+  /** Real trees from canopy data: [x, y, height in metres]. Empty when the zone has none. */
+  trees: [number, number, number][];
+  /** Rivers and streams from OpenStreetMap: width in metres and the centre line. */
+  rivers: { w: number; p: [number, number][] }[];
 }
 
 /** Checks the fields the game relies on, so a bad file fails with a clear message. */
@@ -118,6 +122,8 @@ export function parseZone(data: unknown): Zone {
     junctions: Array.isArray(z.junctions) ? z.junctions : [],
     potholes: Array.isArray(z.potholes) ? z.potholes : [],
     terrain: z.terrain && Array.isArray(z.terrain.h) ? z.terrain : null,
+    trees: Array.isArray(z.trees) ? z.trees : [],
+    rivers: Array.isArray(z.rivers) ? z.rivers : [],
   } as Zone;
 }
 
