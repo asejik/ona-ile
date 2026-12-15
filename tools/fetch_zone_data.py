@@ -2,6 +2,7 @@
 build reads with the standard library alone (no extra packages in CI).
 
     python -I tools/fetch_zone_data.py <out.json> [--cache <folder>]
+    python -I tools/fetch_zone_data.py <out.json> --cover-only   (adds or refreshes land cover alone)
 
 Needs, on the developer's machine only (not game dependencies, not used by CI):
     pip install overturemaps==2.1.2 rasterio==1.5.2
@@ -11,6 +12,7 @@ What it reads, for the zone's box only:
   Microsoft ML Buildings where OpenStreetMap has none.
 - Google Open Buildings 2.5D Temporal (2023): building height, matched to each footprint.
 - Meta/WRI high-resolution canopy height (1 m): where trees stand and how tall they are.
+- ESA WorldCover 2021 (10 m): grass, bush, trees, farmland, built-up and bare ground, for the ground's colour.
 
 Licences and credits: see data/enrich/README.md.
 """
@@ -36,6 +38,11 @@ CANOPY_URL = "/vsicurl/https://dataforgood-fb-data.s3.amazonaws.com/forests/v1/a
 HEIGHT_RES = 2.0  # metres: the height data is only sharp to about 4 m
 TREE_CELL = 6  # canopy pixels (about 6 m) per tree
 TREE_MIN = 3  # metres: lower canopy is bushes and grass
+COVER_URL = ("/vsicurl/https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/"
+             "ESA_WorldCover_10m_2021_v200_N06E003_Map.tif")
+COVER_MARGIN = 0.004  # degrees (about 440 m) past the box, under the hazy edge of the ground
+# WorldCover classes as one letter each: trees, shrub, grass, crops, built-up, bare, water, wetland.
+COVER_CODES = {10: "t", 20: "s", 30: "g", 40: "c", 50: "b", 60: "e", 80: "w", 90: "m", 95: "m"}
 GDAL = dict(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif",
             GDAL_HTTP_MULTIRANGE="YES")
 SOURCE = {"OpenStreetMap": "o", "Google Open Buildings": "g", "Microsoft ML Buildings": "m"}
@@ -108,12 +115,39 @@ def trees():
     return out
 
 
+def cover():
+    """ESA WorldCover classes on its own 10 m grid (1/12000 degree), rows from the north, one letter a cell."""
+    w, s, e, n = BOX[0] - COVER_MARGIN, BOX[1] - COVER_MARGIN, BOX[2] + COVER_MARGIN, BOX[3] + COVER_MARGIN
+    with rasterio.open(COVER_URL) as ds:
+        win = from_bounds(w, s, e, n, ds.transform).round_offsets().round_lengths()
+        a = ds.read(1, window=win)
+        tf = ds.window_transform(win)
+    cells = "".join(COVER_CODES.get(int(v), "e") for row in a for v in row)
+    return {"west": round(tf.c, 7), "north": round(tf.f, 7), "step": tf.a, "cols": int(a.shape[1]),
+            "rows": int(a.shape[0]), "cells": cells}
+
+
+def cover_only(out):
+    with open(out, encoding="utf-8") as f:
+        doc = json.load(f)
+    with rasterio.Env(**GDAL):
+        doc["cover"] = cover()
+    doc["sources"]["cover"] = "ESA WorldCover 10 m 2021 v200"
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(doc, f, separators=(",", ":"))
+        f.write("\n")
+    c = doc["cover"]
+    counts = {k: c["cells"].count(k) for k in sorted(set(c["cells"]))}
+    print(f"cover {c['cols']}x{c['rows']} {counts}", file=sys.stderr)
+
+
 def main(out, cache):
     os.makedirs(cache, exist_ok=True)
     with rasterio.Env(**GDAL):
         feats = overture_buildings(cache)
         height, presence, (gx, gy) = height_grid()
         canopy_trees = trees()
+        land = cover()
     buildings = []
     for f in feats:
         g = f["geometry"]
@@ -138,9 +172,11 @@ def main(out, cache):
             "buildings": f"Overture Maps {OVERTURE_RELEASE}",
             "heights": "Google Open Buildings 2.5D Temporal, 2023",
             "trees": "Meta/WRI high-resolution canopy height v1",
+            "cover": "ESA WorldCover 10 m 2021 v200",
         },
         "buildings": buildings,
         "trees": canopy_trees,
+        "cover": land,
     }
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         json.dump(doc, f, separators=(",", ":"))
@@ -154,5 +190,9 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--cache", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".cache"))
+    ap.add_argument("--cover-only", action="store_true")
     a = ap.parse_args()
-    main(a.out, a.cache)
+    if a.cover_only:
+        cover_only(a.out)
+    else:
+        main(a.out, a.cache)

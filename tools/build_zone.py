@@ -578,6 +578,31 @@ def build_terrain(bounds, to_lonlat, scale, dem=None):
     }
 
 
+COVER_STEP = 10.0  # game metres per land-cover cell, about the source's 9 m
+
+
+def build_cover(bounds, to_lonlat, src):
+    """Land cover (ESA WorldCover classes as letters) on a game-metre grid over the terrain's area.
+
+    Row by row from the south-west corner, one letter per cell; outside the source counts as built-up.
+    """
+    x0 = math.floor((bounds[0] - TERRAIN_MARGIN) / COVER_STEP) * COVER_STEP
+    y0 = math.floor((bounds[1] - TERRAIN_MARGIN) / COVER_STEP) * COVER_STEP
+    nx = int(math.ceil((bounds[2] + TERRAIN_MARGIN - x0) / COVER_STEP))
+    ny = int(math.ceil((bounds[3] + TERRAIN_MARGIN - y0) / COVER_STEP))
+    cells, cols, rows, step = src["cells"], src["cols"], src["rows"], src["step"]
+    out = []
+    for j in range(ny):
+        for i in range(nx):
+            lon, lat = to_lonlat(x0 + (i + 0.5) * COVER_STEP, y0 + (j + 0.5) * COVER_STEP)
+            c = int(math.floor((lon - src["west"]) / step))
+            r = int(math.floor((src["north"] - lat) / step))
+            out.append(cells[r * cols + c] if 0 <= c < cols and 0 <= r < rows else "b")
+    return {"x0": x0, "y0": y0, "step": COVER_STEP, "cols": nx, "rows": ny, "c": "".join(out),
+            "attribution": "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021)"
+                           " processed by ESA WorldCover consortium (CC BY 4.0)"}
+
+
 # ---------------- Potholes (REAL-5) -------------------------------------
 POTHOLE_SEED = 20261121
 POTHOLE_EVERY_MINOR = 110.0  # game metres between potholes on side streets
@@ -946,6 +971,9 @@ def main(src, dst, overrides_path=None):
         zone["gates"] = gates
         zone["terrain"] = build_terrain(
             zone["bounds"], lambda x, y: (lon0 + x / kx, lat0 + y / ky), SCALE)
+        if (enrich or {}).get("cover"):
+            zone["cover"] = build_cover(
+                zone["bounds"], lambda x, y: (lon0 + x / kx, lat0 + y / ky), enrich["cover"])
     if name_report is not None:
         # How sure each street name is; read by the junction review page, not by the game.
         zone["nameCheck"] = name_report
@@ -964,7 +992,9 @@ def main(src, dst, overrides_path=None):
           f" shops={sum(1 for f in fronts if f)} walls={len(walls)} gates={len(gates)} ({round(sum(math.hypot(w[2] - w[0], w[3] - w[1]) for w in walls))} m)"
           + (f" junctions={len(junctions)} potholes={len(zone['potholes'])}"
              f" terrain={zone['terrain']['cols']}x{zone['terrain']['rows']}"
-             f" relief={max(zone['terrain']['h'])} m" if junctions is not None else ""))
+             f" relief={max(zone['terrain']['h'])} m"
+             + (f" cover={zone['cover']['cols']}x{zone['cover']['rows']}" if "cover" in zone else "")
+             if junctions is not None else ""))
     for rb in roundabouts:
         print("  roundabout:", rb["name"], rb["x"], rb["y"], "r=", rb["r"])
 

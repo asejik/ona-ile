@@ -7,8 +7,9 @@ import type { Island, Kiosk, Tree } from '../world/props';
 import { KIOSK_COLOURS, TREE_GREENS } from '../world/props';
 import type { RoadNetwork } from '../world/roads';
 import type { Terrain } from '../world/terrain';
+import { COVER_RANGE, coverTintBytes } from '../world/cover';
 import { pitchedRoof, roofKind } from '../world/roofs';
-import type { Zone } from '../world/zone';
+import type { Zone, ZoneCover } from '../world/zone';
 
 type Pt = readonly [number, number];
 interface Buffers {
@@ -20,6 +21,8 @@ const col = (hex: string) => new THREE.Color(hex);
 const UP = new THREE.Vector3(0, 1, 0);
 /** A straight road piece may stray this far (metres) from the ground under it before it is split. */
 const ROAD_FIT = 0.01;
+/** Roads this wide or wider (tertiary and up) have open concrete drains along both sides. */
+const GUTTER_ROAD_W = 8;
 /** The ground is cut into square tiles of this many grid cells, so tiles off screen aren't drawn. */
 const GROUND_TILE = 16;
 
@@ -62,6 +65,43 @@ function meshFrom(t: Buffers, material: THREE.Material, upNormals = false): THRE
   return new THREE.Mesh(g, material);
 }
 
+/**
+ * Greens the ground under grass, bush and trees and lightens bare earth (B2c): a small texture of tints over
+ * the land-cover grid, sampled at each fragment's world position and multiplied into the ground colour.
+ */
+function tintByCover(material: THREE.MeshLambertMaterial, cover: ZoneCover): void {
+  const tex = new THREE.DataTexture(coverTintBytes(cover), cover.cols, cover.rows);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  // u, v across the grid: cell centres land on texel centres, first row south at v = 0.
+  const box = new THREE.Vector4(
+    cover.x0,
+    cover.y0,
+    1 / (cover.cols * cover.step),
+    1 / (cover.rows * cover.step),
+  );
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.coverMap = { value: tex };
+    shader.uniforms.coverBox = { value: box };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform vec4 coverBox;\nvarying vec2 vCoverUv;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec4 coverWorld = modelMatrix * vec4(transformed, 1.0);
+        vCoverUv = vec2((coverWorld.x - coverBox.x) * coverBox.z, (-coverWorld.z - coverBox.y) * coverBox.w);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D coverMap;\nvarying vec2 vCoverUv;')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        diffuseColor.rgb *= texture(coverMap, vCoverUv).rgb * ${COVER_RANGE.toFixed(1)};`,
+      );
+  };
+}
+
 /** Red laterite earth with dusty grass patches, as a repeating canvas texture, over the zone's hills. */
 export function buildGround(zone: Zone, rand: () => number, terrain: Terrain): THREE.Object3D[] {
   const c = document.createElement('canvas');
@@ -89,6 +129,7 @@ export function buildGround(zone: Zone, rand: () => number, terrain: Terrain): T
     // The height grid as tiles of GROUND_TILE cells, each cell split along the same diagonal
     // Terrain.heightAt uses. Tiles off screen are skipped by the renderer.
     const material = new THREE.MeshLambertMaterial({ map: tex });
+    if (zone.cover) tintByCover(material, zone.cover);
     const H = (i: number, j: number) =>
       grid.h[Math.min(grid.rows - 1, Math.max(0, j)) * grid.cols + Math.min(grid.cols - 1, Math.max(0, i))]!;
     const tiles: THREE.Object3D[] = [];
@@ -145,25 +186,33 @@ export function buildGround(zone: Zone, rand: () => number, terrain: Terrain): T
   return [ground];
 }
 
-/** Road ribbons in layers: dusty shoulders, minor and major asphalt, white centre dashes on major roads. */
+/**
+ * Road ribbons in layers: dusty shoulders, open concrete gutters along main roads, minor and major asphalt,
+ * white centre dashes on major roads.
+ */
 export function buildRoads(zone: Zone, roads: RoadNetwork, terrain: Terrain): THREE.Mesh[] {
   const layers = {
     sh: { p: [], c: [] },
     mn: { p: [], c: [] },
     mj: { p: [], c: [] },
     da: { p: [], c: [] },
-  } as Record<'sh' | 'mn' | 'mj' | 'da', Buffers>;
+    gc: { p: [], c: [] },
+    gd: { p: [], c: [] },
+  } as Record<'sh' | 'mn' | 'mj' | 'da' | 'gc' | 'gd', Buffers>;
   const cMaj = col('#4B4845');
   const cMin = col('#6A625A');
   const cSh = col('#A87D58');
   const cDa = col('#EFE7D3');
+  const cGutter = col('#A29D94');
+  const cDrain = col('#4A4641');
   // Every vertex sits `y` above the ground at its own spot, so the roads follow the hills.
   const g = (p: Pt) => terrain.heightAt(p[0], p[1]);
   const tri = (t: Buffers, c: THREE.Color, a: Pt, b: Pt, d: Pt, y: number) => {
     t.p.push(a[0], y + g(a), -a[1], b[0], y + g(b), -b[1], d[0], y + g(d), -d[1]);
     for (let k = 0; k < 3; k++) t.c.push(c.r, c.g, c.b);
   };
-  const ribbon = (t: Buffers, pts: Pt[], hw: number, y: number, c: THREE.Color) => {
+  /** A band from offset `lo` to `hw` across the centre line (left is positive); centred by default. */
+  const ribbon = (t: Buffers, pts: Pt[], hw: number, y: number, c: THREE.Color, lo = -hw) => {
     const n = pts.length;
     const L: Pt[] = [];
     const R: Pt[] = [];
@@ -193,7 +242,7 @@ export function buildRoads(zone: Zone, roads: RoadNetwork, terrain: Terrain): TH
         m = 1 / Math.max(0.55, (-(q[1] - p[1]) / ll) * nx + ((q[0] - p[0]) / ll) * ny);
       }
       L.push([p[0] + nx * hw * m, p[1] + ny * hw * m]);
-      R.push([p[0] - nx * hw * m, p[1] - ny * hw * m]);
+      R.push([p[0] + nx * lo * m, p[1] + ny * lo * m]);
     }
     for (let i = 0; i < n - 1; i++) {
       tri(t, c, L[i]!, R[i]!, R[i + 1]!, y);
@@ -248,6 +297,13 @@ export function buildRoads(zone: Zone, roads: RoadNetwork, terrain: Terrain): TH
     ribbon(layers.sh, pts, hw + 1.3, 0.012, cSh);
     ribbon(major ? layers.mj : layers.mn, pts, hw, major ? 0.036 : 0.03, major ? cMaj : cMin);
     if (major && !r.rb) dashes(layers.da, pts, 0.05);
+    // Open concrete drains line both sides of the main roads; side roads' asphalt covers them at junctions.
+    if (r.w >= GUTTER_ROAD_W && !r.rb) {
+      for (const s of [1, -1]) {
+        ribbon(layers.gc, pts, s * (hw + 1.0), 0.02, cGutter, s * (hw + 0.05));
+        ribbon(layers.gd, pts, s * (hw + 0.8), 0.024, cDrain, s * (hw + 0.25));
+      }
+    }
   }
   zone.nodes.forEach(([x, y], i) => {
     const w = roads.nodeWidth[i]!;
@@ -259,6 +315,8 @@ export function buildRoads(zone: Zone, roads: RoadNetwork, terrain: Terrain): TH
   return (
     [
       ['sh', -1],
+      ['gc', -1.33],
+      ['gd', -1.66],
       ['mn', -2],
       ['mj', -3],
       ['da', -4],

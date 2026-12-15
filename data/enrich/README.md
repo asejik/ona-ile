@@ -7,6 +7,8 @@
   `g` (Google Open Buildings) or `m` (Microsoft ML Buildings), as conflated by Overture Maps. Height is in
   metres from Google Open Buildings 2.5D, or `null` where it has none (the build then guesses storeys).
 - `trees`: `[lon, lat, height]`, one per 6 m cell where the canopy is at least 3 m tall.
+- `cover`: the ESA WorldCover classes over the box plus about 440 m, one letter per source cell, rows from the
+  north: `t` trees, `s` shrubs, `g` grass, `c` crops, `b` built-up, `e` bare, `w` water, `m` wetland or mangrove.
 
 ## Sources and licences
 | Data | Source | Licence | Credit |
@@ -16,9 +18,11 @@
 | Footprints where OSM has none | Microsoft Global ML Building Footprints, via Overture | ODbL 1.0 | Microsoft |
 | Building heights | Google Open Buildings 2.5D Temporal, 2023 | CC BY 4.0 (or ODbL 1.0) | Google Open Buildings; contains modified Copernicus Sentinel data |
 | Trees | Meta and World Resources Institute, High Resolution Canopy Height Maps v1 | CC BY 4.0 | Meta and WRI; source imagery for the canopy height map © 2016 Maxar |
+| Land cover | ESA WorldCover 10 m 2021 v200 | CC BY 4.0 | © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium |
 
 Share-alike: the zone files built from this data are offered under the ODbL 1.0, as NOTICE.md says.
 
 ## Regenerate
 Needs `pip install overturemaps==2.1.2 rasterio==1.5.2` on the developer's machine (not in CI):
-`python -I tools/fetch_zone_data.py data/enrich/zone1-post-office.json`, then `npm run zone`.
+`python -I tools/fetch_zone_data.py data/enrich/zone1-post-office.json`, then `npm run zone`. Add `--cover-only`
+to refresh just the land cover (reads a few MB of one ESA WorldCover tile).

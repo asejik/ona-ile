@@ -12,6 +12,7 @@ test('Credits on the title card name the map, heights, fonts and engine', async 
   await expect(credits).toBeVisible();
   await expect(credits.getByRole('link', { name: 'OpenStreetMap contributors' })).toBeVisible();
   await expect(credits).toContainText('Copernicus DEM GLO-30');
+  await expect(credits).toContainText('ESA WorldCover');
   await expect(credits).toContainText('SIL Open Font License');
   await expect(credits).toContainText(/Version \d+\.\d+\.\d+/);
   await page.screenshot({ path: `test-results/credits-${isMobile ? 'phone' : 'desktop'}.png` });
