@@ -106,6 +106,12 @@ export interface Zone {
   trees: [number, number, number][];
   /** Rivers and streams from OpenStreetMap: width in metres and the centre line. */
   rivers: { w: number; p: [number, number][] }[];
+  /** One bit mask per building: bit i set when the wall from corner i to i + 1 is a shop front. */
+  fronts: number[];
+  /** Compound walls along the streets: [x0, y0, x1, y1]. */
+  walls: [number, number, number, number][];
+  /** Metal gates in the compound walls: [x0, y0, x1, y1], along the wall they stand in. */
+  gates: [number, number, number, number][];
 }
 
 /** Checks the fields the game relies on, so a bad file fails with a clear message. */
@@ -124,6 +130,9 @@ export function parseZone(data: unknown): Zone {
     terrain: z.terrain && Array.isArray(z.terrain.h) ? z.terrain : null,
     trees: Array.isArray(z.trees) ? z.trees : [],
     rivers: Array.isArray(z.rivers) ? z.rivers : [],
+    fronts: Array.isArray(z.fronts) ? z.fronts : [],
+    walls: Array.isArray(z.walls) ? z.walls : [],
+    gates: Array.isArray(z.gates) ? z.gates : [],
   } as Zone;
 }
 
