@@ -18,7 +18,7 @@ import {
 } from './models';
 import { buildPotholes } from './potholes';
 import { buildSignPosts } from './signs';
-import { buildBuildings, buildGround, buildIslands, buildRoads, buildTrees } from './world';
+import { buildBuildings, buildGround, buildIslands, buildRivers, buildRoads, buildTrees } from './world';
 
 const HAZE = '#E6CFA8';
 const CAR_COLOURS = ['#F1F1EE', '#B9BCC0', '#6D1F2B', '#24477A', '#1B1B1B', '#B08A3E', '#E3E1DA'];
@@ -42,6 +42,8 @@ export interface SceneWorld {
 export interface SceneOptions {
   /** From the graphics quality setting (SYS-1): shadow map size, pixel density, view distance. */
   detail: { shadowMap: number; maxPixelRatio: number; fogFar: number; antialias: boolean };
+  /** Most trees drawn at once, nearest first (SYS-1 graphics quality). */
+  trees: number;
   /** Read each time: the setting can change while driving. */
   reducedMotion: () => boolean;
 }
@@ -104,7 +106,9 @@ export function createScene(
   scene.add(...buildGround(zone, rand, terrain));
   scene.add(...buildRoads(zone, roads, terrain));
   scene.add(...buildBuildings(zone, world.kiosks, terrain));
-  scene.add(...buildTrees(world.trees, terrain));
+  const trees = buildTrees(world.trees, terrain, opts.trees);
+  scene.add(...trees.objects);
+  scene.add(...buildRivers(zone, terrain));
   scene.add(...buildIslands(world.islands, terrain));
   scene.add(...buildSignPosts(world.signPosts, terrain));
   scene.add(...buildPotholes(world.potholes, terrain));
@@ -179,6 +183,7 @@ export function createScene(
 
       sun.position.set(p.x + 40, gy + 85, -p.y + 28);
       sun.target.position.set(p.x, gy, -p.y);
+      trees.update(p);
 
       world.npcs.forEach((n, i) => {
         const m = npcMeshes[i]!;

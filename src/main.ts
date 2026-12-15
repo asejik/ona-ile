@@ -27,7 +27,14 @@ import { createSwipe, STEER_GAIN } from './ui/swipe';
 import { stackHud } from './ui/hudlayout';
 import { createTracker } from './ui/tracker';
 import { Obstacles } from './world/collision';
-import { circlePolygon, placeKiosks, placeTrees, roundaboutIslands, seededRandom } from './world/props';
+import {
+  circlePolygon,
+  placeKiosks,
+  placeTrees,
+  realTrees,
+  roundaboutIslands,
+  seededRandom,
+} from './world/props';
 import { RoadNetwork } from './world/roads';
 import { placeSignPosts } from './world/signs';
 import { buildSpots } from './world/spots';
@@ -124,7 +131,10 @@ async function boot(): Promise<void> {
     ...kiosks.map((k) => k.poly),
     ...signPosts.map((p) => circlePolygon(p.x, p.y, 0.25, 6)),
   ]);
-  const trees = placeTrees(zone, roads, (x, y) => obstacles.collide(x, y, 1.5).hit, rand, quality.trees);
+  // Real trees when the zone has them (Map B1); otherwise scattered, as before.
+  const trees = zone.trees.length
+    ? realTrees(zone, (x, y) => obstacles.collide(x, y, 0.8).hit)
+    : placeTrees(zone, roads, (x, y) => obstacles.collide(x, y, 1.5).hit, rand, quality.trees);
   const wardens = createWardens(islands);
   const npcs = createTraffic(roads, zone.nodes, rand, quality.traffic);
   const spots = buildSpots(zone, roads);
@@ -166,7 +176,7 @@ async function boot(): Promise<void> {
     zone,
     roads,
     { kiosks, trees, islands, wardens, npcs, signPosts, potholes: potholes.list, terrain },
-    { detail: quality, reducedMotion },
+    { detail: quality, trees: quality.trees, reducedMotion },
     rand,
   );
   const minimap = createMinimap($<HTMLCanvasElement>('minimap'), $('north'), zone, islands);

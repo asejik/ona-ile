@@ -4,9 +4,9 @@ import { startGame } from './play';
 // Game logic is the same at any screen size, and the 3D game is slow to test without a GPU: desktop only.
 test.skip(({ isMobile }) => isMobile, 'covered by the desktop project');
 
-// Ahmadu Bello Way climbs east from (188, -116) to (348, -133): about 2.5°, the steepest main road in zone 1.
-const LOW = { x: 190, y: -116 };
-const HIGH = { x: 346, y: -133 };
+// Ahmadu Bello Way climbs east from (292, -178) to (532, -205): about 2.5°, the steepest main road in zone 1.
+const LOW = { x: 292, y: -178 };
+const HIGH = { x: 532, y: -205 };
 const EAST = Math.atan2(HIGH.y - LOW.y, HIGH.x - LOW.x);
 
 test('the ground has hills, the keke and the road follow them, and the slope is felt (M4c)', async ({

@@ -68,9 +68,15 @@ export function phaseAt(t: number): Phase {
 }
 
 /** Wardens stand at the first three proper roundabouts (ring radius under 19 m). */
+/**
+ * Wardens stand only at small roundabouts, under this radius in metres. It was 19 when the map was shrunk to
+ * 65%; the map is true size now, and the same roundabouts measure up to about 29 m.
+ */
+export const WARDEN_MAX_R = 30;
+
 export function createWardens(islands: { x: number; y: number; r: number }[]): Warden[] {
   return islands
-    .filter((r) => r.r < 19)
+    .filter((r) => r.r < WARDEN_MAX_R)
     .slice(0, WARDEN_CAST.length)
     .map((r, i) => {
       const cast = WARDEN_CAST[i]!;

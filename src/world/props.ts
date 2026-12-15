@@ -24,9 +24,15 @@ export interface Island {
 }
 
 /** Roundabouts big enough to have a central island (8–26 m ring radius in game units). */
+/**
+ * Roundabouts this size (radius in metres) get a grass island. It was 8–26 when the map was shrunk to 65%;
+ * the map is true size now, so the same roundabouts measure 12–40.
+ */
+const ISLAND_R: [number, number] = [12, 40];
+
 export function roundaboutIslands(zone: Zone): Island[] {
   return zone.roundabouts
-    .filter((r) => r.r >= 8 && r.r <= 26)
+    .filter((r) => r.r >= ISLAND_R[0] && r.r <= ISLAND_R[1])
     .map((r) => ({ x: r.x, y: r.y, r: r.r, island: Math.max(2.4, r.r - 6.3), name: r.name }));
 }
 
@@ -104,6 +110,24 @@ export interface Tree {
 }
 
 export const TREE_GREENS = ['#4F7A2E', '#6B8A35', '#3F6B33', '#7D8A48', '#5A7D3A'];
+
+/**
+ * Real trees where the canopy data sees them (the zone build already keeps them off roads and out of
+ * buildings). Size follows the measured height; `blocked` drops any that stand in a kiosk or sign.
+ */
+export function realTrees(zone: Zone, blocked: (x: number, y: number) => boolean): Tree[] {
+  return zone.trees
+    .filter(([x, y]) => !blocked(x, y))
+    .map(([x, y, h], i) => ({
+      x,
+      y,
+      // The model is about 5.5 m tall at scale 1.
+      scale: Math.min(2.2, Math.max(0.6, h / 5.5)),
+      stretch: 0.9 + ((i * 37) % 7) * 0.05,
+      rotation: (i * 2.399) % (Math.PI * 2),
+      green: i % TREE_GREENS.length,
+    }));
+}
 
 /** Neem and mango trees scattered off the roads and outside buildings. */
 export function placeTrees(

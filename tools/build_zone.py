@@ -26,7 +26,7 @@ from collections import defaultdict
 
 # ---- Zone settings (Prologue / Stage 1: Post Office + Unity Road) ----------
 BBOX = (4.550, 8.476, 4.572, 8.494)  # left, bottom, right, top (lon/lat)
-SCALE = 0.65  # "compressed Ilorin": shrink real distances so trips stay snappy
+SCALE = 1.0  # true size (owner, 2026-12-14): at 0.65, roads drawn at game width crushed real buildings
 FLOOR_H = 2.9  # metres per storey in game units
 
 ROAD_TYPES = {
@@ -75,23 +75,25 @@ NOTEBOOK = [
 
 # ---- Junctions and signposts (NAV-2, NAV-3) --------------------------------
 # A signpost blade names the first place a road leads to: follow the road from the junction (same
-# name first, else the straightest way on) for up to WALK_MAX game metres and take the first named
-# place, area or roundabout passed.
-WALK_MAX = 800.0
+# name first, else the straightest way on) for up to WALK_MAX and take the first named place, area or
+# roundabout passed. Distances here are real metres times SCALE: they were tuned at SCALE 0.65 (the
+# reviewed signposts), and the zone is now true size, so each keeps its real-world meaning.
+REAL = SCALE / 0.65
+WALK_MAX = 800.0 * REAL
 TURN_MAX = math.radians(70)  # a bend sharper than this ends the walk (the road has ended at a T)
-NEAR_PLACE = 45.0  # passing within this of a place counts as reaching it
-NEAR_AREA = 90.0
-NOT_HERE = 60.0  # a place this close to the junction is where you already are, not where it leads
-CLUSTER = 25.0  # junction points closer than this are one junction
-CLEAR = 30.0  # an exit's direction is measured where the road is this far from the junction centre
+NEAR_PLACE = 45.0 * REAL  # passing within this of a place counts as reaching it
+NEAR_AREA = 90.0 * REAL
+NOT_HERE = 60.0 * REAL  # a place this close to the junction is where you already are, not where it leads
+CLUSTER = 25.0 * REAL  # junction points closer than this are one junction
+CLEAR = 30.0 * REAL  # an exit's direction is measured where the road is this far from the junction centre
 MERGE_DEG = 35  # exits closer in direction than this are the same way out
 
 
 # ---- Street-name check from addresses -----------------------------------
 # Shops, banks and offices often carry their street in an address ("Union Bank, Challenge Road, ...").
 # Those clues confirm or dispute the names on OSM road lines, and name streets OSM left unnamed.
-CLUE_NEAR = 60.0  # a clue this close to a road can be about that road (addresses sit back from it)
-INFER_NEAR = 30.0  # an unnamed street takes a name only from clues this close
+CLUE_NEAR = 60.0 * REAL  # a clue this close to a road can be about that road (addresses sit back from it)
+INFER_NEAR = 30.0 * REAL  # an unnamed street takes a name only from clues this close
 SAME_NAME = 0.82  # spelling similarity above which two names are the same street
 SUFFIX = {"rd": "Road", "road": "Road", "way": "Way", "st": "Street", "street": "Street", "close": "Close",
           "avenue": "Avenue", "ave": "Avenue", "crescent": "Crescent", "lane": "Lane"}
@@ -339,6 +341,20 @@ def build_junctions(out_nodes, roads, roundabouts, targets):
 
 
 # ---------------- Terrain (M4c) ------------------------------------------
+ENRICH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "enrich")
+TRIM_GAP = 0.7  # metres kept between a building's wall and the road edge
+RIVER_W = {"river": 8.0, "stream": 3.0}
+
+
+def load_enrich(zone_id):
+    """Buildings, heights and trees from tools/fetch_zone_data.py, if the zone has them."""
+    path = os.path.join(ENRICH_DIR, zone_id + ".json")
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 DEM_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "dem", "ilorin_glo30")
 TERRAIN_STEP = 20.0  # game metres between height samples
 TERRAIN_MARGIN = 300.0  # past the zone bounds, so the edge of the ground stays in the haze
@@ -590,8 +606,67 @@ def main(src, dst, overrides_path=None):
     # ---------------- Buildings -------------------------------------------
     rnd = random.Random(7)
     buildings = []
-    dropped = 0
-    for w in ways:
+    dropped = trimmed = 0
+    enrich = load_enrich("zone1-post-office") if overrides_path else None
+
+    def push_out(x, y):
+        """Moves a corner that sits on a road back to TRIM_GAP from the road's edge."""
+        best = None
+        for a, b, hw2 in grid.get((int(math.floor(x / CELL)), int(math.floor(y / CELL))), []):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            L = dx * dx + dy * dy
+            t = 0 if L == 0 else max(0, min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L))
+            qx, qy = a[0] + t * dx, a[1] + t * dy
+            d = math.hypot(x - qx, y - qy)
+            if d - hw2 < TRIM_GAP and (best is None or d - hw2 < best[0]):
+                best = (d - hw2, qx, qy, d, hw2)
+        if best is None:
+            return (x, y), False
+        _, qx, qy, d, hw2 = best
+        if d < 0.05:
+            return (x, y), True
+        k = (hw2 + TRIM_GAP) / d
+        return (qx + (x - qx) * k, qy + (y - qy) * k), True
+
+    def add_building(pts, levels):
+        nonlocal dropped
+        area = 0.5 * sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
+                         for i in range(len(pts)))
+        if abs(area) < 6:
+            return
+        if area < 0:
+            pts.reverse()  # store counter-clockwise
+        cx = sum(p[0] for p in pts) / len(pts)
+        cy = sum(p[1] for p in pts) / len(pts)
+        if road_dist(cx, cy) < 1.0 or any(road_dist(p[0], p[1]) < 0.3 for p in pts):
+            dropped += 1
+            return
+        flat = []
+        for p in pts:
+            flat += [round(p[0], 1), round(p[1], 1)]
+        buildings.append([levels] + flat)
+
+    def guess_levels():
+        roll = rnd.random()
+        return 1 if roll < 0.62 else 2 if roll < 0.9 else 3 if roll < 0.97 else 4
+
+    # Real footprints and heights (OSM, Google, Microsoft) when the zone has them: corners on a road are
+    # pulled back to its edge instead of the whole building being dropped.
+    for b in (enrich or {}).get("buildings", []):
+        ring = [{"lon": b[i], "lat": b[i + 1]} for i in range(2, len(b), 2)]
+        if len(ring) < 4 or not all(inside(n) for n in ring):
+            continue
+        pts = [proj(n) for n in ring[:-1]]
+        moved = False
+        for _ in range(2):
+            res = [push_out(*q) for q in pts]
+            moved = moved or any(m for _, m in res)
+            pts = [q for q, _ in res]
+        trimmed += moved
+        levels = max(1, min(8, round(b[1] / FLOOR_H))) if b[1] is not None else guess_levels()
+        add_building(pts, levels)
+
+    for w in ways if enrich is None else []:
         t = w.get("tags", {})
         if "building" not in t:
             continue
@@ -601,28 +676,47 @@ def main(src, dst, overrides_path=None):
         if not all(inside(nodes[n]) for n in ids):
             continue
         pts = [proj(nodes[n]) for n in ids[:-1]]
-        # area (shoelace); skip slivers
-        area = 0.5 * sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
-                         for i in range(len(pts)))
-        if abs(area) < 6:
-            continue
-        if area < 0:
-            pts.reverse()  # store counter-clockwise
-        cx = sum(p[0] for p in pts) / len(pts)
-        cy = sum(p[1] for p in pts) / len(pts)
-        if road_dist(cx, cy) < 1.0 or any(road_dist(p[0], p[1]) < 0.6 for p in pts):
-            dropped += 1
-            continue
-        lv = t.get("building:levels")
         try:
-            levels = max(1, min(8, int(float(lv))))
+            levels = max(1, min(8, int(float(t.get("building:levels")))))
         except (TypeError, ValueError):
-            roll = rnd.random()
-            levels = 1 if roll < 0.62 else 2 if roll < 0.9 else 3 if roll < 0.97 else 4
-        flat = []
-        for p in pts:
-            flat += [round(p[0], 1), round(p[1], 1)]
-        buildings.append([levels] + flat)
+            levels = guess_levels()
+        add_building(pts, levels)
+
+    # ---------------- Trees and rivers ---------------------------------------
+    # Trees where the canopy data sees them, off the roads and out of buildings.
+    bcell = {}
+    for bi, b in enumerate(buildings):
+        xs, ys = b[1::2], b[2::2]
+        for gx in range(int(min(xs) // CELL), int(max(xs) // CELL) + 1):
+            for gy in range(int(min(ys) // CELL), int(max(ys) // CELL) + 1):
+                bcell.setdefault((gx, gy), []).append(bi)
+
+    def in_building(x, y):
+        for bi in bcell.get((int(x // CELL), int(y // CELL)), []):
+            b = buildings[bi]
+            xs, ys = b[1::2], b[2::2]
+            hit = False
+            for i in range(len(xs)):
+                j = i - 1
+                if (ys[i] > y) != (ys[j] > y) and x < (xs[j] - xs[i]) * (y - ys[i]) / (ys[j] - ys[i]) + xs[i]:
+                    hit = not hit
+            if hit:
+                return True
+        return False
+
+    trees = []
+    for lon, lat, hgt in (enrich or {}).get("trees", []):
+        if not inside({"lon": lon, "lat": lat}):
+            continue
+        x, y = proj({"lon": lon, "lat": lat})
+        if road_dist(x, y) > 1.0 and not in_building(x, y):
+            trees.append([round(x, 1), round(y, 1), hgt])
+    rivers = []
+    for w in ways:
+        kind = w.get("tags", {}).get("waterway")
+        line = [proj(nodes[n]) for n in w["nodes"] if n in nodes]
+        if kind in RIVER_W and len(line) > 1:
+            rivers.append({"w": RIVER_W[kind], "p": [[round(x, 1), round(y, 1)] for x, y in line]})
 
     # ---------------- Spots & notebook ------------------------------------
     named = []
@@ -647,7 +741,8 @@ def main(src, dst, overrides_path=None):
     spots = []
     for label, sub in SPOTS:
         p = find(sub)
-        if p and abs(p[0]) < 900 and abs(p[1]) < 900:
+        # Within the zone's box, with a little margin.
+        if p and abs(p[0]) < (BBOX[2] - BBOX[0]) / 2 * kx * 1.15 and abs(p[1]) < (BBOX[3] - BBOX[1]) / 2 * ky * 1.15:
             spots.append({"name": label, "x": round(p[0], 1), "y": round(p[1], 1)})
         else:
             print("spot not found:", label, file=sys.stderr)
@@ -688,6 +783,8 @@ def main(src, dst, overrides_path=None):
     if junctions is not None:
         zone["junctions"] = junctions
         zone["potholes"] = place_potholes(out_nodes, roads, roundabouts, junctions)
+        zone["trees"] = trees
+        zone["rivers"] = rivers
         zone["terrain"] = build_terrain(
             zone["bounds"], lambda x, y: (lon0 + x / kx, lat0 + y / ky), SCALE)
     if name_report is not None:
@@ -704,7 +801,7 @@ def main(src, dst, overrides_path=None):
             json.dump(zone, f, separators=(",", ":"))
             f.write(";\n")
     print(f"nodes={len(out_nodes)} roads={len(roads)} roundabouts={len(roundabouts)} "
-          f"buildings={len(buildings)} (dropped {dropped} on roads) spots={len(spots)} notebook={len(notebook)}"
+          f"buildings={len(buildings)} (dropped {dropped} on roads, trimmed {trimmed}) trees={len(trees)} rivers={len(rivers)} spots={len(spots)} notebook={len(notebook)}"
           + (f" junctions={len(junctions)} potholes={len(zone['potholes'])}"
              f" terrain={zone['terrain']['cols']}x{zone['terrain']['rows']}"
              f" relief={max(zone['terrain']['h'])} m" if junctions is not None else ""))

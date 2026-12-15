@@ -295,56 +295,74 @@ const WALLS = [
 const ROOFS = ['#9AA0A4', '#8A5236', '#6E7A82', '#B7AEA0', '#7F8B8F', '#A0643F'];
 
 /** OSM footprints extruded by storey count, with window bands, plus kiosks; grouped into 170 m chunks. */
+/** Metres between window bays along a wall. */
+const BAY = 3.2;
+/** A texture spot that is plain wall, for roofs, kiosks and narrow walls. */
+const PLAIN_U = 0.05;
+const PLAIN_V = 0.95;
+
+/**
+ * One storey of wall, one bay wide: plain wall with a window in the middle band, white so the vertex
+ * colour tints it. Painting windows on (instead of building them from strips of wall) keeps each wall to
+ * two triangles, which is what lets the real number of buildings fit the triangle budget.
+ */
+function windowTexture(floorH: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#FFFFFF';
+  g.fillRect(0, 0, 64, 64);
+  // Window from 1.0 m to 2.0 m above the floor; the canvas runs top down, the storey bottom up.
+  g.fillStyle = '#5E636B';
+  g.fillRect(14, Math.round((1 - 2.0 / floorH) * 64), 36, Math.round((1.0 / floorH) * 64));
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** OSM and open-data footprints extruded by storey count, with painted windows, plus kiosks; 170 m chunks. */
 export function buildBuildings(zone: Zone, kiosks: Kiosk[], terrain: Terrain): THREE.Mesh[] {
   const walls = WALLS.map(col);
   const roofs = ROOFS.map(col);
-  const win = col('#3B3F46');
-  const tc = new THREE.Color();
   const CH = 170;
-  const chunks = new Map<string, Buffers>();
+  const chunks = new Map<string, Buffers & { uv: number[] }>();
   const chunk = (x: number, y: number) => {
     const k = `${Math.floor(x / CH)},${Math.floor(y / CH)}`;
     let t = chunks.get(k);
-    if (!t) chunks.set(k, (t = { p: [], c: [] }));
+    if (!t) chunks.set(k, (t = { p: [], c: [], uv: [] }));
     return t;
   };
-  const quad = (
-    t: Buffers,
-    c: THREE.Color,
-    ax: number,
-    ay: number,
-    bx: number,
-    by: number,
-    y0: number,
-    y1: number,
-  ) => {
-    t.p.push(ax, y0, -ay, bx, y0, -by, bx, y1, -by, ax, y0, -ay, bx, y1, -by, ax, y1, -ay);
-    for (let k = 0; k < 6; k++) t.c.push(c.r, c.g, c.b);
-  };
   const extrude = (
-    t: Buffers,
+    t: Buffers & { uv: number[] },
     p: number[],
     h: number,
     wall: THREE.Color,
     roof: THREE.Color,
-    bandsFor: (edgeLen: number) => [number, number, number][],
+    windows: boolean,
   ) => {
     const n = p.length / 2;
     // On a slope the building stands on its lowest corner; the uphill side goes into the ground.
     let base = Infinity;
     for (let i = 0; i < n; i++) base = Math.min(base, terrain.heightAt(p[2 * i]!, p[2 * i + 1]!));
+    const y0 = base - 0.3;
+    const y1 = base + h;
+    const v0 = -0.3 / zone.floorH;
+    const v1 = h / zone.floorH;
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
       const ax = p[2 * i]!;
       const ay = p[2 * i + 1]!;
       const bx = p[2 * j]!;
       const by = p[2 * j + 1]!;
-      for (const [y0, y1, shade] of bandsFor(Math.hypot(bx - ax, by - ay))) {
-        if (y1 <= y0) continue;
-        if (shade < 0) tc.copy(wall).lerp(win, 0.6);
-        else tc.copy(wall).multiplyScalar(shade);
-        quad(t, tc, ax, ay, bx, by, base + (y0 === 0 ? -0.3 : y0), base + y1);
-      }
+      const len = Math.hypot(bx - ax, by - ay);
+      t.p.push(ax, y0, -ay, bx, y0, -by, bx, y1, -by, ax, y0, -ay, bx, y1, -by, ax, y1, -ay);
+      for (let k = 0; k < 6; k++) t.c.push(wall.r, wall.g, wall.b);
+      if (windows && len > 2.6) {
+        const u = Math.max(1, Math.round(len / BAY));
+        t.uv.push(0, v0, u, v0, u, v1, 0, v0, u, v1, 0, v1);
+      } else for (let k = 0; k < 6; k++) t.uv.push(PLAIN_U, PLAIN_V);
     }
     const contour: THREE.Vector2[] = [];
     for (let i = 0; i < n; i++) contour.push(new THREE.Vector2(p[2 * i]!, p[2 * i + 1]!));
@@ -360,8 +378,11 @@ export function buildBuildings(zone: Zone, kiosks: Kiosk[], terrain: Terrain): T
       let B = contour[tr[1]!]!;
       let C = contour[tr[2]!]!;
       if ((B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x) < 0) [B, C] = [C, B];
-      t.p.push(A.x, base + h, -A.y, B.x, base + h, -B.y, C.x, base + h, -C.y);
-      for (let q = 0; q < 3; q++) t.c.push(roof.r, roof.g, roof.b);
+      t.p.push(A.x, y1, -A.y, B.x, y1, -B.y, C.x, y1, -C.y);
+      for (let q = 0; q < 3; q++) {
+        t.c.push(roof.r, roof.g, roof.b);
+        t.uv.push(PLAIN_U, PLAIN_V);
+      }
     }
   };
 
@@ -371,73 +392,128 @@ export function buildBuildings(zone: Zone, kiosks: Kiosk[], terrain: Terrain): T
     const h = levels * zone.floorH + 0.45 + (bi % 5) * 0.1;
     const wall = walls[(bi * 7 + 3) % walls.length]!;
     const roof = levels >= 3 ? roofs[3]! : roofs[(bi * 3) % roofs.length]!;
-    extrude(chunk(p[0]!, p[1]!), p, h, wall, roof, (edgeLen) => {
-      const bands: [number, number, number][] = [[0, 0.6, 0.72]];
-      for (let f = 0; f < levels; f++) {
-        const fy = f * zone.floorH;
-        if (edgeLen > 2.6)
-          bands.push(
-            [Math.max(0.6, fy), fy + 1.0, 1],
-            [fy + 1.0, fy + 2.0, -1],
-            [fy + 2.0, fy + zone.floorH, 1],
-          );
-        else bands.push([Math.max(0.6, fy), fy + zone.floorH, 1]);
-      }
-      bands.push([levels * zone.floorH, h, 0.9]);
-      return bands;
-    });
+    extrude(chunk(p[0]!, p[1]!), p, h, wall, roof, true);
   });
   const roofGrey = col('#7D8288');
   for (const k of kiosks) {
-    extrude(chunk(k.poly[0]!, k.poly[1]!), k.poly, 2.3, col(KIOSK_COLOURS[k.colour]!), roofGrey, () => [
-      [0, 0.3, 0.72],
-      [0.3, 2.3, 1],
-    ]);
+    extrude(chunk(k.poly[0]!, k.poly[1]!), k.poly, 2.3, col(KIOSK_COLOURS[k.colour]!), roofGrey, false);
   }
 
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true, map: windowTexture(zone.floorH) });
   return [...chunks.values()].map((t) => {
     const m = meshFrom(t, material);
+    m.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(t.uv, 2));
     m.castShadow = true;
     m.receiveShadow = true;
     return m;
   });
 }
 
-/** Neem and mango shapes: two instanced meshes (trunks, crowns) for all trees. */
-export function buildTrees(trees: Tree[], terrain: Terrain): THREE.Object3D[] {
+/** Trees further than this from the keke aren't drawn: they are in the haze. */
+const TREE_RANGE = 280;
+/** The nearest trees are chosen again when the keke has moved this far. */
+const TREE_RESORT = 25;
+
+export interface TreeView {
+  readonly objects: THREE.Object3D[];
+  /** Draws the nearest trees (at most the quality setting's number). Cheap: re-sorts only now and then. */
+  update(player: { x: number; y: number }): void;
+}
+
+/**
+ * Neem and mango shapes: two instanced meshes (trunks, crowns). A zone can hold thousands of real trees, so
+ * only the nearest `max`, within TREE_RANGE, are drawn.
+ */
+export function buildTrees(trees: Tree[], terrain: Terrain, max: number): TreeView {
   const trunkG = new THREE.CylinderGeometry(0.18, 0.26, 2.4, 6);
   trunkG.translate(0, 1.2, 0);
   const crownG = new THREE.IcosahedronGeometry(2.1, 0);
   crownG.translate(0, 3.4, 0);
-  const trunks = new THREE.InstancedMesh(
-    trunkG,
-    new THREE.MeshLambertMaterial({ color: '#6B4A33' }),
-    Math.max(1, trees.length),
-  );
-  const crowns = new THREE.InstancedMesh(
-    crownG,
-    new THREE.MeshLambertMaterial({ color: '#FFFFFF' }),
-    Math.max(1, trees.length),
-  );
-  const greens = TREE_GREENS.map(col);
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const s = new THREE.Vector3();
-  const p = new THREE.Vector3();
-  const up = new THREE.Vector3(0, 1, 0);
-  trees.forEach((t, i) => {
-    q.setFromAxisAngle(up, t.rotation);
-    s.set(t.scale, t.scale * t.stretch, t.scale);
-    p.set(t.x, terrain.heightAt(t.x, t.y) - 0.1, -t.y);
-    m.compose(p, q, s);
-    trunks.setMatrixAt(i, m);
-    crowns.setMatrixAt(i, m);
-    crowns.setColorAt(i, greens[t.green]!);
-  });
-  trunks.count = crowns.count = trees.length;
+  const slots = Math.max(1, Math.min(max, trees.length));
+  const trunks = new THREE.InstancedMesh(trunkG, new THREE.MeshLambertMaterial({ color: '#6B4A33' }), slots);
+  const crowns = new THREE.InstancedMesh(crownG, new THREE.MeshLambertMaterial({ color: '#FFFFFF' }), slots);
+  // The drawn set moves with the keke, so the meshes' own bounds would go stale.
+  trunks.frustumCulled = crowns.frustumCulled = false;
   trunks.castShadow = crowns.castShadow = true;
-  return [trunks, crowns];
+  const greens = TREE_GREENS.map(col);
+  const matrices = trees.map((t) => {
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.rotation);
+    const s = new THREE.Vector3(t.scale, t.scale * t.stretch, t.scale);
+    const p = new THREE.Vector3(t.x, terrain.heightAt(t.x, t.y) - 0.1, -t.y);
+    return new THREE.Matrix4().compose(p, q, s);
+  });
+  let lastX = Infinity;
+  let lastY = Infinity;
+  const view: TreeView = {
+    objects: [trunks, crowns],
+    update(player) {
+      if (Math.hypot(player.x - lastX, player.y - lastY) < TREE_RESORT) return;
+      lastX = player.x;
+      lastY = player.y;
+      const near: [number, number][] = [];
+      trees.forEach((t, i) => {
+        const d = Math.hypot(t.x - player.x, t.y - player.y);
+        if (d <= TREE_RANGE) near.push([d, i]);
+      });
+      near.sort((a, b) => a[0] - b[0]);
+      const n = Math.min(slots, near.length);
+      for (let k = 0; k < n; k++) {
+        const i = near[k]![1];
+        trunks.setMatrixAt(k, matrices[i]!);
+        crowns.setMatrixAt(k, matrices[i]!);
+        crowns.setColorAt(k, greens[trees[i]!.green]!);
+      }
+      trunks.count = crowns.count = n;
+      trunks.instanceMatrix.needsUpdate = crowns.instanceMatrix.needsUpdate = true;
+      if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
+    },
+  };
+  return view;
+}
+
+/** Rivers and streams (OpenStreetMap waterways) as ribbons lying on the ground, under the roads. */
+export function buildRivers(zone: Zone, terrain: Terrain): THREE.Object3D[] {
+  const pos: number[] = [];
+  for (const river of zone.rivers) {
+    const hw = river.w / 2;
+    // Cut into short pieces so the ribbon follows the ground.
+    const pts: Pt[] = [];
+    river.p.forEach(([x, y], i) => {
+      if (i === 0) return void pts.push([x, y]);
+      const [px, py] = river.p[i - 1]!;
+      const n = Math.max(1, Math.ceil(Math.hypot(x - px, y - py) / 5));
+      for (let k = 1; k <= n; k++) pts.push([px + ((x - px) * k) / n, py + ((y - py) * k) / n]);
+    });
+    const v = (x: number, y: number) => [x, terrain.heightAt(x, y) + 0.015, -y];
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, ay] = pts[i - 1]!;
+      const [bx, by] = pts[i]!;
+      const l = Math.hypot(bx - ax, by - ay) || 1;
+      const ox = (-(by - ay) / l) * hw;
+      const oy = ((bx - ax) / l) * hw;
+      pos.push(...v(ax + ox, ay + oy), ...v(ax - ox, ay - oy), ...v(bx - ox, by - oy));
+      pos.push(...v(ax + ox, ay + oy), ...v(bx - ox, by - oy), ...v(bx + ox, by + oy));
+    }
+  }
+  if (!pos.length) return [];
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const n = new Float32Array(pos.length);
+  for (let i = 1; i < n.length; i += 3) n[i] = 1;
+  geo.setAttribute('normal', new THREE.BufferAttribute(n, 3));
+  const mesh = new THREE.Mesh(
+    geo,
+    new THREE.MeshLambertMaterial({
+      color: '#4A7C8C',
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -0.5,
+      polygonOffsetUnits: -0.5,
+    }),
+  );
+  mesh.name = 'rivers';
+  mesh.receiveShadow = true;
+  return [mesh];
 }
 
 /** Grass islands with a pale kerb in the middle of each roundabout. */

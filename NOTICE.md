@@ -15,6 +15,15 @@ Share-alike: the derived zone data in `public/zones/`, and the tool that makes
 it (`tools/build_zone.py`, with `content/zones/`), are offered under the ODbL
 1.0.
 
+## Buildings, building heights and trees
+
+`data/enrich/` and the zone files carry building footprints from Overture Maps (OpenStreetMap, with
+Google Open Buildings and Microsoft ML Building footprints where OpenStreetMap has none), building heights
+from Google Open Buildings 2.5D Temporal, and tree positions and heights from the Meta and World Resources
+Institute canopy height maps. Credits: © OpenStreetMap contributors, Overture Maps Foundation; Google Open
+Buildings (CC BY 4.0), containing modified Copernicus Sentinel data; Microsoft (ODbL 1.0); Meta and WRI
+(CC BY 4.0), source imagery © 2016 Maxar. See `data/enrich/README.md`.
+
 ## Heights: Copernicus DEM GLO-30
 
 `data/dem/` holds a crop of the Copernicus DEM GLO-30 for Ilorin, and the zone

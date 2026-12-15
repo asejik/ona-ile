@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createTraffic, pushOutOfTraffic, stepTraffic, type Npc } from '../../src/sim/traffic';
 import {
   CYCLE_S,
+  WARDEN_MAX_R,
   GO_S,
   createWardens,
   nearestWarden,
@@ -25,7 +26,7 @@ describe('wardens (CORE-2)', () => {
   it('stands at the first three small roundabouts of the real zone, with names', () => {
     const wardens = createWardens(roundaboutIslands(realZone()));
     expect(wardens.map((w) => w.name)).toEqual(['Officer Biodun', 'Officer Kemi', 'Officer Musa']);
-    expect(wardens.every((w) => w.r < 19)).toBe(true);
+    expect(wardens.every((w) => w.r < WARDEN_MAX_R)).toBe(true);
   });
 
   it('reports a signal change once, and counts down', () => {
