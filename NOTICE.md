@@ -24,6 +24,12 @@ Institute canopy height maps. Credits: © OpenStreetMap contributors, Overture M
 Buildings (CC BY 4.0), containing modified Copernicus Sentinel data; Microsoft (ODbL 1.0); Meta and WRI
 (CC BY 4.0), source imagery © 2016 Maxar. See `data/enrich/README.md`.
 
+## Ground cover: ESA WorldCover
+
+`data/enrich/` and the zone files carry land-cover classes (trees, grass, built-up, bare earth...) from ESA
+WorldCover 10 m 2021 v200, used to tint the ground. © ESA WorldCover project 2021 / Contains modified
+Copernicus Sentinel data (2021) processed by ESA WorldCover consortium. Licence: CC BY 4.0.
+
 ## Heights: Copernicus DEM GLO-30
 
 `data/dem/` holds a crop of the Copernicus DEM GLO-30 for Ilorin, and the zone

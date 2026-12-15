@@ -7,8 +7,9 @@ import type { Island, Kiosk, Tree } from '../world/props';
 import { KIOSK_COLOURS, TREE_GREENS } from '../world/props';
 import type { RoadNetwork } from '../world/roads';
 import type { Terrain } from '../world/terrain';
+import { COVER_RANGE, coverTintBytes } from '../world/cover';
 import { pitchedRoof, roofKind } from '../world/roofs';
-import type { Zone } from '../world/zone';
+import type { Zone, ZoneCover } from '../world/zone';
 
 type Pt = readonly [number, number];
 interface Buffers {
@@ -64,6 +65,43 @@ function meshFrom(t: Buffers, material: THREE.Material, upNormals = false): THRE
   return new THREE.Mesh(g, material);
 }
 
+/**
+ * Greens the ground under grass, bush and trees and lightens bare earth (B2c): a small texture of tints over
+ * the land-cover grid, sampled at each fragment's world position and multiplied into the ground colour.
+ */
+function tintByCover(material: THREE.MeshLambertMaterial, cover: ZoneCover): void {
+  const tex = new THREE.DataTexture(coverTintBytes(cover), cover.cols, cover.rows);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  // u, v across the grid: cell centres land on texel centres, first row south at v = 0.
+  const box = new THREE.Vector4(
+    cover.x0,
+    cover.y0,
+    1 / (cover.cols * cover.step),
+    1 / (cover.rows * cover.step),
+  );
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.coverMap = { value: tex };
+    shader.uniforms.coverBox = { value: box };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform vec4 coverBox;\nvarying vec2 vCoverUv;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec4 coverWorld = modelMatrix * vec4(transformed, 1.0);
+        vCoverUv = vec2((coverWorld.x - coverBox.x) * coverBox.z, (-coverWorld.z - coverBox.y) * coverBox.w);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D coverMap;\nvarying vec2 vCoverUv;')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        diffuseColor.rgb *= texture(coverMap, vCoverUv).rgb * ${COVER_RANGE.toFixed(1)};`,
+      );
+  };
+}
+
 /** Red laterite earth with dusty grass patches, as a repeating canvas texture, over the zone's hills. */
 export function buildGround(zone: Zone, rand: () => number, terrain: Terrain): THREE.Object3D[] {
   const c = document.createElement('canvas');
@@ -91,6 +129,7 @@ export function buildGround(zone: Zone, rand: () => number, terrain: Terrain): T
     // The height grid as tiles of GROUND_TILE cells, each cell split along the same diagonal
     // Terrain.heightAt uses. Tiles off screen are skipped by the renderer.
     const material = new THREE.MeshLambertMaterial({ map: tex });
+    if (zone.cover) tintByCover(material, zone.cover);
     const H = (i: number, j: number) =>
       grid.h[Math.min(grid.rows - 1, Math.max(0, j)) * grid.cols + Math.min(grid.cols - 1, Math.max(0, i))]!;
     const tiles: THREE.Object3D[] = [];

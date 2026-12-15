@@ -78,6 +78,20 @@ export interface ZoneTerrain {
   attribution: string;
 }
 
+/**
+ * Land cover (B2c) on a regular grid, row by row from the south-west corner: one ESA WorldCover class letter
+ * per cell. t trees, s shrubs, g grass, c crops, b built-up, e bare, w water, m wetland.
+ */
+export interface ZoneCover {
+  x0: number;
+  y0: number;
+  step: number;
+  cols: number;
+  rows: number;
+  c: string;
+  attribution: string;
+}
+
 /** A pothole (REAL-5): [x, y, radius in metres, deep (1) or shallow (0)]. */
 export type ZonePothole = [number, number, number, 0 | 1];
 
@@ -102,6 +116,7 @@ export interface Zone {
   potholes: ZonePothole[];
   /** Null for flat zones (built without an overrides file). */
   terrain: ZoneTerrain | null;
+  cover: ZoneCover | null;
   /** Real trees from canopy data: [x, y, height in metres]. Empty when the zone has none. */
   trees: [number, number, number][];
   /** Rivers and streams from OpenStreetMap: width in metres and the centre line. */
@@ -128,6 +143,10 @@ export function parseZone(data: unknown): Zone {
     junctions: Array.isArray(z.junctions) ? z.junctions : [],
     potholes: Array.isArray(z.potholes) ? z.potholes : [],
     terrain: z.terrain && Array.isArray(z.terrain.h) ? z.terrain : null,
+    cover:
+      z.cover && typeof z.cover.c === 'string' && z.cover.c.length === z.cover.cols * z.cover.rows
+        ? z.cover
+        : null,
     trees: Array.isArray(z.trees) ? z.trees : [],
     rivers: Array.isArray(z.rivers) ? z.rivers : [],
     fronts: Array.isArray(z.fronts) ? z.fronts : [],
