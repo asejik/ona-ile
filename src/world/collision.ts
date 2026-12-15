@@ -33,6 +33,7 @@ export class Obstacles {
 
   constructor(zone: Zone, extra: number[][] = []) {
     for (const b of zone.buildings) this.add(b.slice(1));
+    for (const w of zone.walls) this.add(wallPolygon(w));
     for (const p of extra) this.add(p);
     for (const r of roundaboutIslands(zone)) this.add(circlePolygon(r.x, r.y, r.island));
     this.list.forEach((o, i) => {
@@ -100,6 +101,17 @@ export class Obstacles {
     }
     this.list.push({ p, n: p.length / 2, minx, miny, maxx, maxy });
   }
+}
+
+/** Half thickness of a compound wall as an obstacle (a little more than it looks, so nothing clips it). */
+export const WALL_HALF = 0.15;
+
+/** A compound wall piece as a thin counter-clockwise rectangle. */
+export function wallPolygon([x0, y0, x1, y1]: [number, number, number, number]): number[] {
+  const len = Math.hypot(x1 - x0, y1 - y0) || 1;
+  const nx = (-(y1 - y0) / len) * WALL_HALF;
+  const ny = ((x1 - x0) / len) * WALL_HALF;
+  return [x0 - nx, y0 - ny, x1 - nx, y1 - ny, x1 + nx, y1 + ny, x0 + nx, y0 + ny];
 }
 
 function closestEdge(o: Obstacle, x: number, y: number) {

@@ -344,6 +344,11 @@ def build_junctions(out_nodes, roads, roundabouts, targets):
 ENRICH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "enrich")
 TRIM_GAP = 0.7  # metres kept between a building's wall and the road edge
 RIVER_W = {"river": 8.0, "stream": 3.0}
+SHOP_ROAD_W = 8.0  # roads this wide or wider (tertiary and up) are lined with shops
+SHOP_NEAR = 14.0  # a wall whose middle is this close to such a road's edge (forecourt included), and runs along it, is a shop front
+WALL_OFF = 1.6  # compound walls stand this far from the road's edge, clear of the dusty shoulder
+WALL_SETBACK = (2.5, 14.0)  # houses set back this far from their road get a compound wall
+WALL_GATE = 2.6  # width of the metal gate facing each house
 
 
 def load_enrich(zone_id):
@@ -353,6 +358,155 @@ def load_enrich(zone_id):
         return None
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def shop_fronts_and_walls(buildings, roads, nodes, grid, cell, in_building):
+    """Which building walls are shop fronts, and where compound walls stand.
+
+    No source says which buildings are shops or have a compound, so both follow the street: walls that run
+    along a main road close to it are shop fronts, and houses of one or two floors set back from their road
+    get a low wall along the road with a metal gate facing the house. Returns one bit mask per building (bit i:
+    wall from corner i to i + 1 is a shop front), wall pieces [x0, y0, x1, y1] and gates [x0, y0, x1, y1].
+    """
+    def near_segments(x, y):
+        gx, gy = int(math.floor(x / cell)), int(math.floor(y / cell))
+        seen = set()
+        for i in (gx - 1, gx, gx + 1):
+            for j in (gy - 1, gy, gy + 1):
+                for s in grid.get((i, j), []):
+                    if id(s) not in seen:
+                        seen.add(id(s))
+                        yield s
+
+    def seg_dist(x, y, a, b):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        L = dx * dx + dy * dy
+        t = 0 if L == 0 else max(0, min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L))
+        qx, qy = a[0] + t * dx, a[1] + t * dy
+        return math.hypot(x - qx, y - qy), qx, qy
+
+    def edge_dist(x, y):
+        return min((seg_dist(x, y, a, b)[0] - hw2 for a, b, hw2 in near_segments(x, y)), default=1e9)
+
+    fronts = []
+    for b in buildings:
+        xs, ys = b[1::2], b[2::2]
+        n = len(xs)
+        mask = 0
+        for i in range(min(n, 31)):
+            ax, ay, bx, by = xs[i], ys[i], xs[(i + 1) % n], ys[(i + 1) % n]
+            el = math.hypot(bx - ax, by - ay)
+            if el < 2.5:
+                continue
+            ux, uy = (bx - ax) / el, (by - ay) / el
+            mx, my = (ax + bx) / 2, (ay + by) / 2
+            for a, c, hw2 in near_segments(mx, my):
+                if hw2 * 2 < SHOP_ROAD_W:
+                    continue
+                sl = math.hypot(c[0] - a[0], c[1] - a[1])
+                if sl < 0.5 or abs(((c[0] - a[0]) * ux + (c[1] - a[1]) * uy) / sl) < 0.85:
+                    continue
+                d, qx, qy = seg_dist(mx, my, a, c)
+                # Close to the road and facing it (outward normal of a counter-clockwise wall is (uy, -ux)).
+                if d - hw2 <= SHOP_NEAR and (qx - mx) * uy - (qy - my) * ux > 0:
+                    mask |= 1 << i
+                    break
+        fronts.append(mask)
+
+    # Junctions stay open: no wall within a road's half width plus 6 m of a node where three roads meet.
+    deg, wid = {}, {}
+    for r in roads:
+        for k, i in enumerate(r["p"]):
+            deg[i] = deg.get(i, 0) + (k > 0) + (k < len(r["p"]) - 1) + (2 if r.get("rb") else 0)
+            wid[i] = max(wid.get(i, 0), r["w"])
+    keep_out = {}
+    for i, d in deg.items():
+        if d >= 3:
+            x, y = nodes[i]
+            keep_out.setdefault((int(x // cell), int(y // cell)), []).append((x, y, wid[i] / 2 + 6))
+
+    def near_junction(x, y):
+        gx, gy = int(x // cell), int(y // cell)
+        return any(math.hypot(x - jx, y - jy) < jr
+                   for i in (gx - 1, gx, gx + 1) for j in (gy - 1, gy, gy + 1)
+                   for jx, jy, jr in keep_out.get((i, j), []))
+
+    spans = {}
+    for bi, b in enumerate(buildings):
+        if b[0] > 2 or fronts[bi]:
+            continue
+        xs, ys = b[1::2], b[2::2]
+        cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
+        best = None
+        for a, c, hw2 in near_segments(cx, cy):
+            d = seg_dist(cx, cy, a, c)[0] - hw2
+            if best is None or d < best[0]:
+                best = (d, a, c, hw2)
+        if best is None:
+            continue
+        _, a, c, hw2 = best
+        L = math.hypot(c[0] - a[0], c[1] - a[1])
+        if L < 3:
+            continue
+        ux, uy = (c[0] - a[0]) / L, (c[1] - a[1]) / L
+        nx, ny = -uy, ux
+        side = 1 if (cx - a[0]) * nx + (cy - a[1]) * ny > 0 else -1
+        offs = [((x - a[0]) * nx + (y - a[1]) * ny) * side for x, y in zip(xs, ys)]
+        if min(offs) <= 0 or not WALL_SETBACK[0] <= min(offs) - hw2 <= WALL_SETBACK[1]:
+            continue
+        ts = [(x - a[0]) * ux + (y - a[1]) * uy for x, y in zip(xs, ys)]
+        t0, t1 = max(0.0, min(ts) - 2.5), min(L, max(ts) + 2.5)
+        if t1 - t0 < 3:
+            continue
+        key = (a[0], a[1], c[0], c[1], side)
+        s = spans.setdefault(key, {"a": a, "u": (ux, uy), "n": (nx * side, ny * side), "hw2": hw2,
+                                   "iv": [], "gates": []})
+        s["iv"].append((t0, t1))
+        s["gates"].append(min(t1, max(t0, (cx - a[0]) * ux + (cy - a[1]) * uy)))
+
+    walls, gates = [], []
+    for s in spans.values():
+        ivs = sorted(s["iv"])
+        merged = [list(ivs[0])]
+        for t0, t1 in ivs[1:]:
+            if t0 <= merged[-1][1] + 2.0:  # neighbours' walls join up
+                merged[-1][1] = max(merged[-1][1], t1)
+            else:
+                merged.append([t0, t1])
+        off = s["hw2"] + WALL_OFF
+        (ax, ay), (ux, uy), (nx, ny) = s["a"], s["u"], s["n"]
+
+        def at(t):
+            return ax + ux * t + nx * off, ay + uy * t + ny * off
+
+        def ok(t):
+            x, y = at(t)
+            return edge_dist(x, y) >= WALL_OFF - 0.3 and not in_building(x, y) and not near_junction(x, y)
+
+        last = None
+        for g in sorted(s["gates"]):
+            # A gate where the wall stands on both sides of it, not too close to the last one.
+            if (last is None or g - last >= WALL_GATE + 1.5) and all(
+                    any(t0 <= t <= t1 for t0, t1 in merged) and ok(t)
+                    for t in (g - WALL_GATE / 2 - 0.5, g, g + WALL_GATE / 2 + 0.5)):
+                (x0, y0), (x1, y1) = at(g - WALL_GATE / 2), at(g + WALL_GATE / 2)
+                gates.append([round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)])
+                last = g
+
+        for t0, t1 in merged:
+            steps = int((t1 - t0) / 0.5)
+            run = None
+            for k in range(steps + 1):
+                t = t0 + k * 0.5
+                good = ok(t)
+                if good:
+                    run = [t, t] if run is None else [run[0], t]
+                if run is not None and (not good or k == steps):
+                    if run[1] - run[0] >= 1.5:
+                        (x0, y0), (x1, y1) = at(run[0]), at(run[1])
+                        walls.append([round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)])
+                    run = None
+    return fronts, walls, gates
 
 
 DEM_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "dem", "ilorin_glo30")
@@ -718,6 +872,8 @@ def main(src, dst, overrides_path=None):
         if kind in RIVER_W and len(line) > 1:
             rivers.append({"w": RIVER_W[kind], "p": [[round(x, 1), round(y, 1)] for x, y in line]})
 
+    fronts, walls, gates = shop_fronts_and_walls(buildings, roads, out_nodes, grid, CELL, in_building)
+
     # ---------------- Spots & notebook ------------------------------------
     named = []
     for e in els:
@@ -785,6 +941,9 @@ def main(src, dst, overrides_path=None):
         zone["potholes"] = place_potholes(out_nodes, roads, roundabouts, junctions)
         zone["trees"] = trees
         zone["rivers"] = rivers
+        zone["fronts"] = fronts
+        zone["walls"] = walls
+        zone["gates"] = gates
         zone["terrain"] = build_terrain(
             zone["bounds"], lambda x, y: (lon0 + x / kx, lat0 + y / ky), SCALE)
     if name_report is not None:
@@ -802,6 +961,7 @@ def main(src, dst, overrides_path=None):
             f.write(";\n")
     print(f"nodes={len(out_nodes)} roads={len(roads)} roundabouts={len(roundabouts)} "
           f"buildings={len(buildings)} (dropped {dropped} on roads, trimmed {trimmed}) trees={len(trees)} rivers={len(rivers)} spots={len(spots)} notebook={len(notebook)}"
+          f" shops={sum(1 for f in fronts if f)} walls={len(walls)} gates={len(gates)} ({round(sum(math.hypot(w[2] - w[0], w[3] - w[1]) for w in walls))} m)"
           + (f" junctions={len(junctions)} potholes={len(zone['potholes'])}"
              f" terrain={zone['terrain']['cols']}x{zone['terrain']['rows']}"
              f" relief={max(zone['terrain']['h'])} m" if junctions is not None else ""))

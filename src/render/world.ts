@@ -7,6 +7,7 @@ import type { Island, Kiosk, Tree } from '../world/props';
 import { KIOSK_COLOURS, TREE_GREENS } from '../world/props';
 import type { RoadNetwork } from '../world/roads';
 import type { Terrain } from '../world/terrain';
+import { pitchedRoof, roofKind } from '../world/roofs';
 import type { Zone } from '../world/zone';
 
 type Pt = readonly [number, number];
@@ -279,27 +280,106 @@ export function buildRoads(zone: Zone, roads: RoadNetwork, terrain: Terrain): TH
   });
 }
 
-const WALLS = [
-  '#EADCC0',
-  '#DCBF92',
-  '#CF9A5C',
-  '#B9C7A3',
-  '#A9C6D6',
-  '#F0EBE0',
-  '#E3B3A1',
-  '#C7835C',
-  '#D8D0B0',
-  '#BFA98A',
-  '#E9D39B',
+/** Wall paint seen around Ilorin, with how often each turns up: cream and off-white are the most common. */
+const PAINTS: [string, number][] = [
+  ['#EADCC0', 4], // cream
+  ['#F0EBE0', 3], // off-white
+  ['#E9D39B', 2], // pale yellow
+  ['#E8B898', 1], // peach
+  ['#B9C7A3', 1], // pale green
+  ['#A9C6D6', 1], // sky blue
+  ['#E3B3A1', 1], // pink
+  ['#CF9A5C', 1], // ochre
+  ['#B5B0A6', 2], // bare cement block
 ];
-const ROOFS = ['#9AA0A4', '#8A5236', '#6E7A82', '#B7AEA0', '#7F8B8F', '#A0643F'];
+/** Corrugated roof sheets: rusted, weathered zinc, and coloured long-span aluminium. */
+const SHEETS: [string, number][] = [
+  ['#8A5236', 3], // rust
+  ['#74452F', 2], // dark rust
+  ['#A0643F', 2], // light rust
+  ['#9AA0A4', 2], // zinc
+  ['#858B90', 2], // old zinc
+  ['#9E3B32', 2], // long-span red
+  ['#3E5F8A', 1], // long-span blue
+  ['#4F7A4A', 1], // long-span green
+  ['#6E2E2E', 1], // long-span maroon
+];
+/** Flat concrete roofs. */
+const CONCRETE: [string, number][] = [
+  ['#B7AEA0', 1],
+  ['#A9A39A', 1],
+  ['#C2BBAE', 1],
+];
+/** Shop signboards: plain colour bands (no text, no brands). */
+const SIGNS: [string, number][] = [
+  ['#C8372D', 2],
+  ['#2F6DB5', 2],
+  ['#E0B12E', 2],
+  ['#2E8A57', 2],
+  ['#F2EFE6', 1],
+  ['#7A3E9D', 1],
+  ['#E07A2E', 1],
+];
+/** Compound walls: plastered and painted, or bare block. */
+const COMPOUND: [string, number][] = [
+  ['#D9D2C3', 2],
+  ['#C9C2B4', 2],
+  ['#E6DCC6', 2],
+  ['#B8B2A6', 2],
+  ['#D8C7A6', 1],
+];
+/** Metal compound gates: black, blue, green, maroon and grey paint. */
+const GATES: [string, number][] = [
+  ['#2B2D30', 3],
+  ['#2F4F7A', 2],
+  ['#3D6B45', 2],
+  ['#6B2B2B', 1],
+  ['#8A8F94', 1],
+];
+/** Plastic water tanks on flat roofs. */
+const TANKS: [string, number][] = [
+  ['#2B2D30', 3],
+  ['#2F5D8C', 1],
+];
+/** Red laterite dust splashed up the foot of every wall. */
+const DUST = col('#A8714B');
 
-/** OSM footprints extruded by storey count, with window bands, plus kiosks; grouped into 170 m chunks. */
 /** Metres between window bays along a wall. */
 const BAY = 3.2;
 /** A texture spot that is plain wall, for roofs, kiosks and narrow walls. */
 const PLAIN_U = 0.05;
 const PLAIN_V = 0.95;
+/** Low wall standing above a flat roof's edge. */
+const PARAPET = 0.5;
+/** Compound walls: height and half thickness. */
+const COMPOUND_H = 1.8;
+const COMPOUND_HALF = 0.1;
+/** Gates stand a little taller and proud of the wall they sit in. */
+const GATE_H = 2.05;
+const GATE_HALF = 0.14;
+/** Shop fronts: rolling shutters up to this height, then a signboard. */
+const SHUTTER_TOP = 2.45;
+const SIGN_TOP = 3.0;
+
+/** A well-mixed hash of a building index, so neighbours don't fall into colour stripes. */
+function hash(a: number, b = 0): number {
+  let h = Math.imul(a + 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x27d4eb2f, 0xc2b2ae35);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x2c1b3c6d);
+  h ^= h >>> 12;
+  return h >>> 0;
+}
+
+/** Picks from a weighted list with a hash. */
+function pick(list: [string, number][], h: number): THREE.Color {
+  const total = list.reduce((s, [, w]) => s + w, 0);
+  let r = h % total;
+  for (const [c, w] of list) {
+    if (r < w) return col(c);
+    r -= w;
+  }
+  return col(list[0]![0]);
+}
 
 /**
  * One storey of wall, one bay wide: plain wall with a window in the middle band, white so the vertex
@@ -315,6 +395,29 @@ function windowTexture(floorH: number): THREE.CanvasTexture {
   // Window from 1.0 m to 2.0 m above the floor; the canvas runs top down, the storey bottom up.
   g.fillStyle = '#5E636B';
   g.fillRect(14, Math.round((1 - 2.0 / floorH) * 64), 36, Math.round((1.0 / floorH) * 64));
+  return repeating(c);
+}
+
+/**
+ * One shop bay: a rolling shutter between cement pillars, and a white band at the top for signboards
+ * (tinted by vertex colour).
+ */
+function shopTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#FFFFFF';
+  g.fillRect(0, 0, 64, 64);
+  g.fillStyle = '#CFC8BA';
+  g.fillRect(0, 8, 64, 56);
+  g.fillStyle = '#8E959C';
+  g.fillRect(6, 10, 52, 54);
+  g.fillStyle = '#737A82';
+  for (let y = 12; y < 64; y += 3) g.fillRect(6, y, 52, 1);
+  return repeating(c);
+}
+
+function repeating(c: HTMLCanvasElement): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
@@ -322,91 +425,319 @@ function windowTexture(floorH: number): THREE.CanvasTexture {
   return t;
 }
 
-/** OSM and open-data footprints extruded by storey count, with painted windows, plus kiosks; 170 m chunks. */
+type Chunk = Buffers & { uv: number[] };
+
+/**
+ * A wall quad from a to b (world x, y) facing to the right of a -> b, which is outward for a
+ * counter-clockwise footprint. Bottom corners take `low` colour, top corners `high`.
+ */
+function quad(
+  t: Chunk,
+  a: Pt,
+  b: Pt,
+  ya: [number, number],
+  yb: [number, number],
+  low: THREE.Color,
+  high: THREE.Color,
+  uv: [number, number, number, number] | null,
+): void {
+  t.p.push(a[0], ya[0], -a[1], b[0], yb[0], -b[1], b[0], yb[1], -b[1]);
+  t.p.push(a[0], ya[0], -a[1], b[0], yb[1], -b[1], a[0], ya[1], -a[1]);
+  for (const c of [low, low, high, low, high, high]) t.c.push(c.r, c.g, c.b);
+  if (uv) {
+    const [u0, v0, u1, v1] = uv;
+    t.uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
+  } else for (let k = 0; k < 6; k++) t.uv.push(PLAIN_U, PLAIN_V);
+}
+
+/** Horizontal polygon at height y, facing up (or down), in one colour. */
+function cap(t: Chunk, p: number[], y: number, c: THREE.Color, down = false): void {
+  const contour: THREE.Vector2[] = [];
+  for (let i = 0; i < p.length; i += 2) contour.push(new THREE.Vector2(p[i]!, p[i + 1]!));
+  let tris: number[][];
+  try {
+    tris = THREE.ShapeUtils.triangulateShape(contour, []);
+  } catch {
+    // A self-intersecting footprint: keep the walls, skip the roof.
+    tris = [];
+  }
+  for (const tr of tris) {
+    const A = contour[tr[0]!]!;
+    let B = contour[tr[1]!]!;
+    let C = contour[tr[2]!]!;
+    if ((B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x) < 0 !== down) [B, C] = [C, B];
+    t.p.push(A.x, y, -A.y, B.x, y, -B.y, C.x, y, -C.y);
+    for (let q = 0; q < 3; q++) {
+      t.c.push(c.r, c.g, c.b);
+      t.uv.push(PLAIN_U, PLAIN_V);
+    }
+  }
+}
+
+/** World triangles [x, y, z] (z up) into a chunk, lifted by `base`. */
+function pushTris(t: Chunk, tris: number[], base: number, c: THREE.Color): void {
+  for (let i = 0; i < tris.length; i += 3) {
+    t.p.push(tris[i]!, tris[i + 2]! + base, -tris[i + 1]!);
+    t.c.push(c.r, c.g, c.b);
+    t.uv.push(PLAIN_U, PLAIN_V);
+  }
+}
+
+/**
+ * Footprints extruded by storey count with painted walls and windows, pitched sheet roofs on houses and
+ * flat concrete roofs (some with a water tank) on the rest, shop fronts facing main roads, compound walls
+ * with metal gates along the streets, and kiosks. Grouped into 170 m chunks (shop fronts into 340 m chunks).
+ */
 export function buildBuildings(zone: Zone, kiosks: Kiosk[], terrain: Terrain): THREE.Mesh[] {
-  const walls = WALLS.map(col);
-  const roofs = ROOFS.map(col);
   const CH = 170;
-  const chunks = new Map<string, Buffers & { uv: number[] }>();
-  const chunk = (x: number, y: number) => {
-    const k = `${Math.floor(x / CH)},${Math.floor(y / CH)}`;
-    let t = chunks.get(k);
-    if (!t) chunks.set(k, (t = { p: [], c: [], uv: [] }));
+  const chunks = new Map<string, Chunk>();
+  const shops = new Map<string, Chunk>();
+  const chunk = (map: Map<string, Chunk>, size: number, x: number, y: number) => {
+    const k = `${Math.floor(x / size)},${Math.floor(y / size)}`;
+    let t = map.get(k);
+    if (!t) map.set(k, (t = { p: [], c: [], uv: [] }));
     return t;
   };
-  const extrude = (
-    t: Buffers & { uv: number[] },
+  const floorH = zone.floorH;
+  const ground = (x: number, y: number) => terrain.heightAt(x, y);
+  const dusty = (c: THREE.Color, k: number) => c.clone().lerp(DUST, k);
+
+  /**
+   * Walls of a footprint from `base` - 0.3 (into the ground) up to `top`, windows painted on. `topV` pins
+   * the window pattern at the top instead, so a parapet stays below the next storey's windows.
+   */
+  const walls = (
+    t: Chunk,
     p: number[],
-    h: number,
+    base: number,
+    top: number,
     wall: THREE.Color,
-    roof: THREE.Color,
     windows: boolean,
+    topV?: number,
   ) => {
     const n = p.length / 2;
-    // On a slope the building stands on its lowest corner; the uphill side goes into the ground.
-    let base = Infinity;
-    for (let i = 0; i < n; i++) base = Math.min(base, terrain.heightAt(p[2 * i]!, p[2 * i + 1]!));
-    const y0 = base - 0.3;
-    const y1 = base + h;
-    const v0 = -0.3 / zone.floorH;
-    const v1 = h / zone.floorH;
+    const low = dusty(wall, 0.3);
+    const v1 = topV ?? (top - base) / floorH;
+    const v0 = v1 - (top - base + 0.3) / floorH;
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
-      const ax = p[2 * i]!;
-      const ay = p[2 * i + 1]!;
-      const bx = p[2 * j]!;
-      const by = p[2 * j + 1]!;
-      const len = Math.hypot(bx - ax, by - ay);
-      t.p.push(ax, y0, -ay, bx, y0, -by, bx, y1, -by, ax, y0, -ay, bx, y1, -by, ax, y1, -ay);
-      for (let k = 0; k < 6; k++) t.c.push(wall.r, wall.g, wall.b);
-      if (windows && len > 2.6) {
-        const u = Math.max(1, Math.round(len / BAY));
-        t.uv.push(0, v0, u, v0, u, v1, 0, v0, u, v1, 0, v1);
-      } else for (let k = 0; k < 6; k++) t.uv.push(PLAIN_U, PLAIN_V);
+      const a: Pt = [p[2 * i]!, p[2 * i + 1]!];
+      const b: Pt = [p[2 * j]!, p[2 * j + 1]!];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const u = Math.max(1, Math.round(len / BAY));
+      const uv: [number, number, number, number] | null = windows && len > 2.6 ? [0, v0, u, v1] : null;
+      quad(t, a, b, [base - 0.3, top], [base - 0.3, top], low, wall, uv);
     }
-    const contour: THREE.Vector2[] = [];
-    for (let i = 0; i < n; i++) contour.push(new THREE.Vector2(p[2 * i]!, p[2 * i + 1]!));
-    let tris: number[][];
-    try {
-      tris = THREE.ShapeUtils.triangulateShape(contour, []);
-    } catch {
-      // A self-intersecting footprint: keep the walls, skip the roof.
-      tris = [];
-    }
-    for (const tr of tris) {
-      const A = contour[tr[0]!]!;
-      let B = contour[tr[1]!]!;
-      let C = contour[tr[2]!]!;
-      if ((B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x) < 0) [B, C] = [C, B];
-      t.p.push(A.x, y1, -A.y, B.x, y1, -B.y, C.x, y1, -C.y);
-      for (let q = 0; q < 3; q++) {
-        t.c.push(roof.r, roof.g, roof.b);
-        t.uv.push(PLAIN_U, PLAIN_V);
-      }
-    }
+  };
+  /** On a slope a building stands on its lowest corner; the uphill side goes into the ground. */
+  const baseOf = (p: number[]) => {
+    let base = Infinity;
+    for (let i = 0; i < p.length; i += 2) base = Math.min(base, ground(p[i]!, p[i + 1]!));
+    return base;
   };
 
   zone.buildings.forEach((b, bi) => {
     const levels = b[0]!;
     const p = b.slice(1);
-    const h = levels * zone.floorH + 0.45 + (bi % 5) * 0.1;
-    const wall = walls[(bi * 7 + 3) % walls.length]!;
-    const roof = levels >= 3 ? roofs[3]! : roofs[(bi * 3) % roofs.length]!;
-    extrude(chunk(p[0]!, p[1]!), p, h, wall, roof, true);
+    const h = levels * floorH + 0.45 + (bi % 5) * 0.1;
+    const seed = hash(bi);
+    const wall = pick(PAINTS, seed);
+    const base = baseOf(p);
+    const t = chunk(chunks, CH, p[0]!, p[1]!);
+    const plan = roofKind(p, levels, seed >>> 7);
+    if (plan.kind === 'flat') {
+      walls(t, p, base, base + h + PARAPET, wall, true, levels + 0.3);
+      cap(t, p, base + h, pick(CONCRETE, seed >>> 11));
+      if ((seed >>> 13) % 3 === 0) waterTank(t, p, base + h, pick(TANKS, seed >>> 17));
+    } else {
+      walls(t, p, base, base + h, wall, true);
+      const roof = pitchedRoof(plan.rect, plan.kind, h);
+      pushTris(t, roof.roof, base, pick(SHEETS, seed >>> 11));
+      pushTris(t, roof.gables, base, wall);
+    }
+    const mask = zone.fronts[bi] ?? 0;
+    if (mask) {
+      const n = p.length / 2;
+      for (let i = 0; i < n && i < 31; i++) {
+        if (!(mask & (1 << i))) continue;
+        const j = (i + 1) % n;
+        shopFront(
+          chunk(shops, CH * 2, p[0]!, p[1]!),
+          [p[2 * i]!, p[2 * i + 1]!],
+          [p[2 * j]!, p[2 * j + 1]!],
+          base,
+          hash(bi, i),
+        );
+      }
+    }
   });
+
   const roofGrey = col('#7D8288');
   for (const k of kiosks) {
-    extrude(chunk(k.poly[0]!, k.poly[1]!), k.poly, 2.3, col(KIOSK_COLOURS[k.colour]!), roofGrey, false);
+    const t = chunk(chunks, CH, k.poly[0]!, k.poly[1]!);
+    const base = baseOf(k.poly);
+    walls(t, k.poly, base, base + 2.3, col(KIOSK_COLOURS[k.colour]!), false);
+    cap(t, k.poly, base + 2.3, roofGrey);
   }
 
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true, map: windowTexture(zone.floorH) });
-  return [...chunks.values()].map((t) => {
-    const m = meshFrom(t, material);
-    m.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(t.uv, 2));
-    m.castShadow = true;
-    m.receiveShadow = true;
-    return m;
+  zone.walls.forEach((w, wi) => {
+    compoundWall(
+      chunk(chunks, CH, w[0], w[1]),
+      w,
+      pick(COMPOUND, hash(wi, 77)),
+      ground,
+      COMPOUND_H,
+      COMPOUND_HALF,
+      0.4,
+    );
   });
+  zone.gates.forEach((g, gi) => {
+    compoundWall(
+      chunk(chunks, CH, g[0], g[1]),
+      g,
+      pick(GATES, hash(gi, 91)),
+      ground,
+      GATE_H,
+      GATE_HALF,
+      0.15,
+    );
+  });
+
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true, map: windowTexture(floorH) });
+  const shopMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, map: shopTexture() });
+  const toMesh = (t: Chunk, m: THREE.Material) => {
+    const mesh = meshFrom(t, m);
+    mesh.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(t.uv, 2));
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+  };
+  return [
+    ...[...chunks.values()].map((t) => toMesh(t, material)),
+    ...[...shops.values()].map((t) => toMesh(t, shopMaterial)),
+  ];
+}
+
+/** Rolling shutters (some open, dark inside) and a signboard across a wall that faces a main road. */
+function shopFront(t: Chunk, a: Pt, b: Pt, base: number, seed: number): void {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  // Outward is to the right of a -> b on a counter-clockwise footprint.
+  const ox = (b[1] - a[1]) / len;
+  const oy = -(b[0] - a[0]) / len;
+  const out = (p: Pt, d: number): Pt => [p[0] + ox * d, p[1] + oy * d];
+  const bays = Math.max(1, Math.round(len / BAY));
+  const open = seed % 3 === 0;
+  const shutter = open ? col('#7A6E62') : col('#FFFFFF');
+  quad(
+    t,
+    out(a, 0.05),
+    out(b, 0.05),
+    [base - 0.3, base + SHUTTER_TOP],
+    [base - 0.3, base + SHUTTER_TOP],
+    shutter,
+    shutter,
+    [0, 0, bays, 0.86],
+  );
+  const sign = pick(SIGNS, seed >>> 5);
+  const inset = Math.min(0.25, len * 0.1);
+  const ux = (b[0] - a[0]) / len;
+  const uy = (b[1] - a[1]) / len;
+  const sa: Pt = [a[0] + ux * inset, a[1] + uy * inset];
+  const sb: Pt = [b[0] - ux * inset, b[1] - uy * inset];
+  quad(
+    t,
+    out(sa, 0.12),
+    out(sb, 0.12),
+    [base + SHUTTER_TOP, base + SIGN_TOP],
+    [base + SHUTTER_TOP, base + SIGN_TOP],
+    sign,
+    sign,
+    [0.5, 0.94, 0.5, 0.94],
+  );
+}
+
+/** A round plastic water tank standing on a flat roof, if the footprint's middle is on the roof. */
+function waterTank(t: Chunk, p: number[], y: number, c: THREE.Color): void {
+  let cx = 0;
+  let cy = 0;
+  const n = p.length / 2;
+  for (let i = 0; i < p.length; i += 2) {
+    cx += p[i]! / n;
+    cy += p[i + 1]! / n;
+  }
+  let inside = false;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = p[2 * i]!;
+    const yi = p[2 * i + 1]!;
+    const xj = p[2 * j]!;
+    const yj = p[2 * j + 1]!;
+    if (yi > cy !== yj > cy && cx < ((xj - xi) * (cy - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  if (!inside) return;
+  const r = 0.75;
+  const ring: number[] = [];
+  for (let k = 0; k < 8; k++) {
+    const ang = (k / 8) * Math.PI * 2;
+    ring.push(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r);
+  }
+  const top = col('#3A3D42');
+  for (let k = 0; k < 8; k++) {
+    const m = (k + 1) % 8;
+    quad(
+      t,
+      [ring[2 * k]!, ring[2 * k + 1]!],
+      [ring[2 * m]!, ring[2 * m + 1]!],
+      [y, y + 1.5],
+      [y, y + 1.5],
+      c,
+      c,
+      null,
+    );
+  }
+  cap(t, ring, y + 1.5, c.r + c.g + c.b < 0.3 ? top : c);
+}
+
+/**
+ * A compound wall piece or gate: two faces, a top and its ends, cut into short lengths that follow the
+ * ground. `dust` is how much red earth colours its foot.
+ */
+function compoundWall(
+  t: Chunk,
+  [x0, y0, x1, y1]: [number, number, number, number],
+  c: THREE.Color,
+  ground: (x: number, y: number) => number,
+  height: number,
+  half: number,
+  dust: number,
+): void {
+  const len = Math.hypot(x1 - x0, y1 - y0);
+  const nx = (-(y1 - y0) / len) * half;
+  const ny = ((x1 - x0) / len) * half;
+  const low = c.clone().lerp(DUST, dust);
+  const parts = Math.max(1, Math.ceil(len / 6));
+  for (let k = 0; k < parts; k++) {
+    const a: Pt = [x0 + ((x1 - x0) * k) / parts, y0 + ((y1 - y0) * k) / parts];
+    const b: Pt = [x0 + ((x1 - x0) * (k + 1)) / parts, y0 + ((y1 - y0) * (k + 1)) / parts];
+    const ha = ground(a[0], a[1]);
+    const hb = ground(b[0], b[1]);
+    const ya: [number, number] = [ha - 0.3, ha + height];
+    const yb: [number, number] = [hb - 0.3, hb + height];
+    const aL: Pt = [a[0] + nx, a[1] + ny];
+    const aR: Pt = [a[0] - nx, a[1] - ny];
+    const bL: Pt = [b[0] + nx, b[1] + ny];
+    const bR: Pt = [b[0] - nx, b[1] - ny];
+    quad(t, aR, bR, ya, yb, low, c, null);
+    quad(t, bL, aL, yb, ya, low, c, null);
+    // Top, counter-clockwise seen from above.
+    t.p.push(aR[0], ya[1], -aR[1], bR[0], yb[1], -bR[1], bL[0], yb[1], -bL[1]);
+    t.p.push(aR[0], ya[1], -aR[1], bL[0], yb[1], -bL[1], aL[0], ya[1], -aL[1]);
+    for (let q = 0; q < 6; q++) {
+      t.c.push(c.r, c.g, c.b);
+      t.uv.push(PLAIN_U, PLAIN_V);
+    }
+    if (k === 0) quad(t, aL, aR, ya, ya, low, c, null);
+    if (k === parts - 1) quad(t, bR, bL, yb, yb, low, c, null);
+  }
 }
 
 /** Trees further than this from the keke aren't drawn: they are in the haze. */
