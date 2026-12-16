@@ -127,6 +127,12 @@ export interface Zone {
   walls: [number, number, number, number][];
   /** Metal gates in the compound walls: [x0, y0, x1, y1], along the wall they stand in. */
   gates: [number, number, number, number][];
+  /** Places of worship from OpenStreetMap: [building index, 0 mosque or 1 church]. */
+  worship: [number, 0 | 1][];
+  /** Filling-station canopies beside the road: [cx, cy, ux, uy, half length, half depth]. */
+  canopies: [number, number, number, number, number, number][];
+  /** Market stalls, same form as canopies. */
+  stalls: [number, number, number, number, number, number][];
 }
 
 /** Checks the fields the game relies on, so a bad file fails with a clear message. */
@@ -152,6 +158,9 @@ export function parseZone(data: unknown): Zone {
     fronts: Array.isArray(z.fronts) ? z.fronts : [],
     walls: Array.isArray(z.walls) ? z.walls : [],
     gates: Array.isArray(z.gates) ? z.gates : [],
+    worship: Array.isArray(z.worship) ? z.worship : [],
+    canopies: Array.isArray(z.canopies) ? z.canopies : [],
+    stalls: Array.isArray(z.stalls) ? z.stalls : [],
   } as Zone;
 }
 

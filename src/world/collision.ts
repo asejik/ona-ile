@@ -1,3 +1,4 @@
+import { boxCorners, canopyParts } from './landmarks';
 import { circlePolygon, roundaboutIslands } from './props';
 import { clamp } from './roads';
 import type { Zone } from './zone';
@@ -24,7 +25,7 @@ export interface CollisionResult {
 const CELL = 16;
 const key = (gx: number, gy: number) => (gx + 4096) * 8192 + (gy + 4096);
 
-/** Static obstacles: building footprints, roundabout islands and any extra props (kiosks). */
+/** Static obstacles: building footprints, compound walls, canopy posts and pump islands, market stalls, roundabout islands and any extra props (kiosks). */
 export class Obstacles {
   readonly list: Obstacle[] = [];
   private readonly grid = new Map<number, number[]>();
@@ -34,6 +35,11 @@ export class Obstacles {
   constructor(zone: Zone, extra: number[][] = []) {
     for (const b of zone.buildings) this.add(b.slice(1));
     for (const w of zone.walls) this.add(wallPolygon(w));
+    for (const c of zone.canopies) {
+      const parts = canopyParts(c);
+      for (const q of [...parts.posts, ...parts.islands]) this.add(q);
+    }
+    for (const st of zone.stalls) this.add(boxCorners(st));
     for (const p of extra) this.add(p);
     for (const r of roundaboutIslands(zone)) this.add(circlePolygon(r.x, r.y, r.island));
     this.list.forEach((o, i) => {
