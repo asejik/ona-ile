@@ -9,7 +9,7 @@ import { createSaveStore } from './platform/save';
 import { QUALITY, effectiveQuality, loadSettings, saveSettings } from './platform/settings';
 import { browserStore } from './platform/storage';
 import { createMarkers } from './render/markers';
-import { createScene } from './render/scene';
+import { createScene, type GameScene } from './render/scene';
 import { Potholes } from './sim/potholes';
 import { createTraffic, pushOutOfTraffic, stepTraffic } from './sim/traffic';
 import { createVehicle, stepVehicle, type VehicleState } from './sim/vehicle';
@@ -19,30 +19,26 @@ import { createSound } from './ui/audio';
 import { createCredits } from './ui/credits';
 import { createDialogs } from './ui/dialog';
 import { createInput } from './ui/input';
-import { createFullMap } from './ui/fullmap';
+import { createFullMap, type FullMap } from './ui/fullmap';
 import type { MapMark } from './ui/mapdraw';
-import { createMinimap } from './ui/minimap';
+import { createMinimap, type Minimap } from './ui/minimap';
 import { createSettingsPanel } from './ui/settings';
 import { createSwipe, STEER_GAIN } from './ui/swipe';
 import { stackHud } from './ui/hudlayout';
 import { createTracker } from './ui/tracker';
-import { Obstacles } from './world/collision';
-import {
-  circlePolygon,
-  placeKiosks,
-  placeTrees,
-  realTrees,
-  roundaboutIslands,
-  seededRandom,
-} from './world/props';
+import { Obstacles, areaPolygons, type CollisionResult } from './world/collision';
+import { furnishTile, type Furnished } from './world/furnish';
+import { roundaboutIslands, seededRandom, type Tree } from './world/props';
 import { RoadNetwork } from './world/roads';
-import { placeSignPosts } from './world/signs';
+import { TileStreamer } from './world/tiles';
 import { buildSpots } from './world/spots';
 import { Terrain } from './world/terrain';
 import { placeWorkshop, WORKSHOP_NAME } from './world/workshop';
 import { placeChallenges } from './world/challenges';
 import { startPose } from './world/start';
-import { loadZone } from './world/zone';
+import { loadZone, parseArea, tileUrl } from './world/zone';
+import { buildBuildings } from './render/world';
+import { buildSignPosts } from './render/signs';
 
 const ZONE_URL = `${import.meta.env.BASE_URL}zones/zone1-post-office.json`;
 const CONFIG_URL = configUrl(import.meta.env.BASE_URL);
@@ -55,8 +51,10 @@ interface DebugHandle {
   stats?: { calls: number; triangles: number };
   /** Traffic and warden state, for tests. */
   traffic?: number;
-  /** Street name plates and signposts placed (NAV-2, NAV-3), for tests. */
+  /** Street name plates and signposts of the tiles furnished now (NAV-2, NAV-3), for tests. */
   signs?: { x: number; y: number; plates: string[]; blades: string[] }[];
+  /** Map C1: tiles with data, furnished, and waiting for their meshes. */
+  tiles?: { loaded: number; furnished: number; queued: number };
   wardens?: { name: string; phase: 'go' | 'stop' }[];
   /** Ground height at a point (M4c), for tests. */
   groundAt?: (x: number, y: number) => number;
@@ -102,6 +100,15 @@ const SLOW_DEVICE =
   window.matchMedia('(pointer: coarse)').matches ||
   ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
 const SYSTEM_REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Map C1: tiles within this of a pickup spot load first, so the workshop and challenge boards find clear kerbs. */
+const STORY_REACH = 170;
+
+/** Which tiles to keep around the keke, from the view distance (fog) of the graphics setting. */
+function streamRadii(fogFar: number) {
+  const furnish = fogFar + 80;
+  return { furnish, drop: furnish + 150, data: furnish + 360, keep: furnish + 700 };
+}
+
 /** Fixed seed: kiosks, trees and traffic are the same on every device and every visit. */
 const WORLD_SEED = 20261113;
 
@@ -117,35 +124,97 @@ async function boot(): Promise<void> {
   const roads = new RoadNetwork(zone);
   const terrain = new Terrain(zone.terrain);
   const rand = seededRandom(WORLD_SEED);
-  const buildingsOnly = new Obstacles(zone);
-  const kiosks = placeKiosks(roads, (x, y) => buildingsOnly.collide(x, y, 1.5).hit, rand);
   const islands = roundaboutIslands(zone);
-  // Street name plates and signposts (NAV-2, NAV-3) stand on corners clear of buildings and kiosks.
-  const withKiosks = new Obstacles(
-    zone,
-    kiosks.map((k) => k.poly),
-  );
-  const signPosts = placeSignPosts(zone, roads, islands, (x, y) => withKiosks.collide(x, y, 0.6).hit);
-  // Poles are solid, so the keke bumps them rather than driving through.
-  const obstacles = new Obstacles(zone, [
-    ...kiosks.map((k) => k.poly),
-    ...signPosts.map((p) => circlePolygon(p.x, p.y, 0.25, 6)),
-  ]);
-  // Real trees when the zone has them (Map B1); otherwise scattered, as before.
-  const trees = zone.trees.length
-    ? realTrees(zone, (x, y) => obstacles.collide(x, y, 0.8).hit)
-    : placeTrees(zone, roads, (x, y) => obstacles.collide(x, y, 1.5).hit, rand, quality.trees);
+  if (!zone.tiles) throw new Error('Zone file has no tiles');
+  const tiles = zone.tiles;
+  // Map C1: footprints, walls and landmarks of the tiles with data (and the roundabout islands) ...
+  const solid = new Obstacles(zone);
+  // ... and the kiosks and sign poles of the furnished tiles, kept apart so props never depend on each other.
+  const props = new Obstacles({ roundabouts: [] });
+  const collide = (x: number, y: number, r: number): CollisionResult => {
+    const a = solid.collide(x, y, r);
+    const b = props.collide(a.x, a.y, r);
+    return b.hit ? b : { ...a, x: b.x, y: b.y };
+  };
+  const furnished = new Map<string, Furnished>();
+  // Made further down (they need the story places, which need these tiles); tiles that load before are caught up.
+  let sceneRef: GameScene | null = null;
+  let minimapRef: Minimap | null = null;
+  let fullMapRef: FullMap | null = null;
+  /** Tiles furnished but not yet built, nearest first when built (one a frame). */
+  const meshQueue = new Set<string>();
+  let treesChanged = false;
+  const streamer: TileStreamer<Furnished> = new TileStreamer(tiles, streamRadii(quality.fogFar), {
+    fetch: async (c, r) => {
+      const res = await fetch(tileUrl(ZONE_URL, c, r, tiles.v));
+      if (!res.ok) throw new Error(`Couldn't load map tile ${c},${r} (HTTP ${res.status})`);
+      return parseArea(await res.json());
+    },
+    loaded: (k, area) => {
+      solid.addGroup(k, areaPolygons(area));
+      minimapRef?.addArea(area);
+      fullMapRef?.changed();
+    },
+    unloaded: (k) => solid.removeGroup(k),
+    furnish: (k, area, c, r) => {
+      const f = furnishTile(
+        { zone, roads, islands, solid, size: tiles.size, area: (cc, rr) => streamer.area(cc, rr) },
+        area,
+        c,
+        r,
+      );
+      props.addGroup(k, f.solid);
+      furnished.set(k, f);
+      meshQueue.add(k);
+      treesChanged = true;
+      return f;
+    },
+    unfurnish: (k) => {
+      props.removeGroup(k);
+      furnished.delete(k);
+      meshQueue.delete(k);
+      sceneRef?.removeTile(k);
+      treesChanged = true;
+    },
+    failed: (_k, e) => reportError(e),
+  });
+  const nearestQueued = (): string | undefined => {
+    let best: string | undefined;
+    let bestD = Infinity;
+    for (const k of meshQueue) {
+      const [c, r] = k.split(',').map(Number) as [number, number];
+      const d = Math.hypot((c + 0.5) * tiles.size - player.x, (r + 0.5) * tiles.size - player.y);
+      if (d < bestD) {
+        bestD = d;
+        best = k;
+      }
+    }
+    return best;
+  };
+  const buildTile = (k: string) => {
+    meshQueue.delete(k);
+    const f = furnished.get(k);
+    if (!f || !sceneRef) return;
+    sceneRef.addTile(k, [
+      ...buildBuildings(f.area, zone.floorH, f.kiosks, terrain, sceneRef.materials, Infinity),
+      ...buildSignPosts(f.posts, terrain),
+    ]);
+  };
+  const furnishedTrees = (): Tree[] => [...furnished.values()].flatMap((f) => f.trees);
+  const signPosts = () => [...furnished.values()].flatMap((f) => f.posts);
+  // Story places look for clear kerbs near the pickup spots: their tiles come first.
+  await streamer.ensure([startPose(zone, roads), ...zone.spots], STORY_REACH);
   const wardens = createWardens(islands);
   const npcs = createTraffic(roads, zone.nodes, rand, quality.traffic);
   const spots = buildSpots(zone, roads);
-  const workshop = placeWorkshop(zone, roads, spots, (x, y) => obstacles.collide(x, y, 1.2).hit);
+  const workshop = placeWorkshop(zone, roads, spots, (x, y) => collide(x, y, 1.2).hit);
   // TIME-1: challenge boards on kerbs clear of the pickup stops and the workshop.
   const challenges = placeChallenges(
     zone,
     roads,
     CHALLENGES,
     [...spots, ...(workshop ? [workshop] : [])],
-    (x, y) => obstacles.collide(x, y, 1.2).hit,
+    (x, y) => collide(x, y, 1.2).hit,
   );
   // REAL-5: kept clear of every stop, so nobody waits (or finishes a challenge) beside a hole.
   const potholes = new Potholes(zone.potholes, [
@@ -175,11 +244,14 @@ async function boot(): Promise<void> {
     $<HTMLCanvasElement>('gl'),
     zone,
     roads,
-    { kiosks, trees, islands, wardens, npcs, signPosts, potholes: potholes.list, terrain },
+    { islands, wardens, npcs, potholes: potholes.list, terrain },
     { detail: quality, trees: quality.trees, reducedMotion },
     rand,
   );
+  sceneRef = scene;
   const minimap = createMinimap($<HTMLCanvasElement>('minimap'), $('north'), zone, islands);
+  minimapRef = minimap;
+  for (const [, area] of streamer.loadedAreas()) minimap.addArea(area);
   // NAV-5 and CORE-4: where passengers wait, where the rider is going, and Baba's places still to find.
   const liveMarks = (): MapMark[] => {
     const marks: MapMark[] = ride.offers.map((o) => {
@@ -212,12 +284,24 @@ async function boot(): Promise<void> {
   const fullMap = createFullMap(fullMapEl, {
     zone,
     islands,
+    areas: () => streamer.loadedAreas(),
+    want: (x0, y0, x1, y1) => {
+      const s = tiles.size;
+      for (let c = Math.floor(x0 / s); c <= Math.floor(x1 / s); c++)
+        for (let r = Math.floor(y0 / s); r <= Math.floor(y1 / s); r++) void streamer.request(c, r);
+    },
     player: () => player,
     marks: () => [
       ...zone.spots.map((s): MapMark => ({ kind: 'place', x: s.x, y: s.y, label: s.name })),
       ...liveMarks(),
     ],
   });
+  fullMapRef = fullMap;
+  // The tiles around the start are built now, behind the title screen.
+  streamer.update(player.x, player.y);
+  for (const k of [...meshQueue]) buildTile(k);
+  scene.setTrees(furnishedTrees());
+  treesChanged = false;
   window.addEventListener('resize', () => scene.resize());
   const markers = createMarkers(scene.three, scene.keke, terrain);
   const flashEl = $('flash');
@@ -299,7 +383,7 @@ async function boot(): Promise<void> {
   const env = {
     roadDist: (x: number, y: number) => roads.nearest(x, y).dist,
     collide: (x: number, y: number, r: number) => {
-      const c = obstacles.collide(x, y, r);
+      const c = collide(x, y, r);
       const pos = { x: c.x, y: c.y };
       if (pushOutOfTraffic(pos, r, Math.abs(player.v), npcs) > 0) {
         const d = Math.hypot(pos.x - c.x, pos.y - c.y) || 1;
@@ -411,7 +495,16 @@ async function boot(): Promise<void> {
     const dt = Math.min(0.05, realDt);
     last = now;
     time += dt;
-    if (!paused()) {
+    // Map C1: tiles near the keke load in, far ones go; one tile's meshes are built a frame.
+    streamer.update(player.x, player.y);
+    const next = nearestQueued();
+    if (next) buildTile(next);
+    if (treesChanged) {
+      treesChanged = false;
+      scene.setTrees(furnishedTrees());
+    }
+    // Until the ground under the keke has loaded, the world waits (after a teleport, or a very slow network).
+    if (!paused() && streamer.ready(player.x, player.y)) {
       const step = stepVehicle(player, ride.held ? stalled : input, dt, env, ride.wear);
       if (step.impact > 2.2 && time - lastBump > 0.45) {
         lastBump = time;
@@ -473,6 +566,22 @@ async function boot(): Promise<void> {
   $('loading').hidden = true;
   titleEl.hidden = false;
   if (!window.matchMedia('(pointer: coarse)').matches) $('startBtn').focus({ preventScroll: true });
+  // Map C1: how many tiles have data, are furnished and wait for meshes, for tests.
+  Object.defineProperty(window.__ona, 'tiles', {
+    configurable: true,
+    get: () => ({ loaded: streamer.loadedCount, furnished: streamer.furnishedCount, queued: meshQueue.size }),
+  });
+  // The posts of the tiles furnished now (Object.assign would copy a getter's value once).
+  Object.defineProperty(window.__ona, 'signs', {
+    configurable: true,
+    get: () =>
+      signPosts().map((p) => ({
+        x: p.x,
+        y: p.y,
+        plates: p.plates.map((pl) => pl.name),
+        blades: p.blades.map((b) => b.to),
+      })),
+  });
   Object.assign(window.__ona, {
     ready: true,
     player,
@@ -481,12 +590,6 @@ async function boot(): Promise<void> {
     traffic: npcs.length,
     potholes: potholes.list,
     groundAt: (x: number, y: number) => terrain.heightAt(x, y),
-    signs: signPosts.map((p) => ({
-      x: p.x,
-      y: p.y,
-      plates: p.plates.map((pl) => pl.name),
-      blades: p.blades.map((b) => b.to),
-    })),
     game: {
       get money() {
         return ride.state.money;

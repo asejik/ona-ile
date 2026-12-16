@@ -4,7 +4,7 @@
  * to zoom, buttons for both, Esc or the close button to leave. It redraws only when something changes.
  */
 import type { Island } from '../world/props';
-import type { Zone } from '../world/zone';
+import type { Zone, ZoneArea } from '../world/zone';
 import { drawMark, drawRoadLabel, labelSpots, token, type Box, type MapMark } from './mapdraw';
 
 /** CSS pixels per game metre. */
@@ -19,6 +19,8 @@ export interface FullMap {
   readonly open: boolean;
   show(onClose?: () => void): void;
   close(): void;
+  /** Map C1: a tile's data arrived; redraw if open. */
+  changed(): void;
 }
 
 export interface FullMapDeps {
@@ -26,26 +28,42 @@ export interface FullMapDeps {
   islands: Island[];
   player(): { x: number; y: number; h: number };
   marks(): MapMark[];
+  /** Map C1: the tiles with data now; buildings are drawn from these. */
+  areas(): Iterable<[string, ZoneArea]>;
+  /** Asks for the tiles covering this part of the map (they arrive through areas() and changed()). */
+  want(x0: number, y0: number, x1: number, y1: number): void;
 }
+
+/** Buildings are drawn (and their tiles asked for) only when the view is at most this wide, in metres. */
+const BUILDINGS_SPAN = 3000;
 
 export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
   const canvas = root.querySelector<HTMLCanvasElement>('canvas')!;
   const g = canvas.getContext('2d')!;
   const { zone, islands } = d;
   const spots = labelSpots(zone, 60);
-  const bbox = zone.buildings.map((b) => {
-    let x0 = Infinity;
-    let y0 = Infinity;
-    let x1 = -Infinity;
-    let y1 = -Infinity;
-    for (let i = 1; i < b.length; i += 2) {
-      x0 = Math.min(x0, b[i]!);
-      x1 = Math.max(x1, b[i]!);
-      y0 = Math.min(y0, b[i + 1]!);
-      y1 = Math.max(y1, b[i + 1]!);
+  /** Each building's box, worked out once per tile. */
+  const boxes = new WeakMap<ZoneArea, (readonly [number, number, number, number])[]>();
+  const boxesOf = (area: ZoneArea) => {
+    let list = boxes.get(area);
+    if (!list) {
+      list = area.buildings.map((b) => {
+        let x0 = Infinity;
+        let y0 = Infinity;
+        let x1 = -Infinity;
+        let y1 = -Infinity;
+        for (let i = 1; i < b.length; i += 2) {
+          x0 = Math.min(x0, b[i]!);
+          x1 = Math.max(x1, b[i]!);
+          y0 = Math.min(y0, b[i + 1]!);
+          y1 = Math.max(y1, b[i + 1]!);
+        }
+        return [x0, y0, x1, y1] as const;
+      });
+      boxes.set(area, list);
     }
-    return [x0, y0, x1, y1] as const;
-  });
+    return list;
+  };
   const [bx0, by0, bx1, by1] = zone.bounds;
 
   let cx = 0;
@@ -80,17 +98,23 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
     g.fillRect(0, 0, W, H);
 
     g.fillStyle = '#E9D6B4';
-    zone.buildings.forEach((b, i) => {
-      const [x0, y0, x1, y1] = bbox[i]!;
-      if (x1 < vx0 || x0 > vx1 || y1 < vy0 || y0 > vy1) return;
-      g.beginPath();
-      for (let j = 1; j < b.length; j += 2) {
-        if (j === 1) g.moveTo(X(b[j]!), Y(b[j + 1]!));
-        else g.lineTo(X(b[j]!), Y(b[j + 1]!));
+    if (vx1 - vx0 <= BUILDINGS_SPAN && vy1 - vy0 <= BUILDINGS_SPAN) {
+      d.want(vx0, vy0, vx1, vy1);
+      for (const [, area] of d.areas()) {
+        const bb = boxesOf(area);
+        area.buildings.forEach((b, i) => {
+          const [x0, y0, x1, y1] = bb[i]!;
+          if (x1 < vx0 || x0 > vx1 || y1 < vy0 || y0 > vy1) return;
+          g.beginPath();
+          for (let j = 1; j < b.length; j += 2) {
+            if (j === 1) g.moveTo(X(b[j]!), Y(b[j + 1]!));
+            else g.lineTo(X(b[j]!), Y(b[j + 1]!));
+          }
+          g.closePath();
+          g.fill();
+        });
       }
-      g.closePath();
-      g.fill();
-    });
+    }
 
     g.lineCap = 'round';
     g.lineJoin = 'round';
@@ -275,6 +299,9 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
       resize();
       centre();
       root.querySelector<HTMLElement>('[data-map="close"]')?.focus({ preventScroll: true });
+    },
+    changed() {
+      if (!root.hidden) redraw();
     },
     close() {
       if (root.hidden) return;

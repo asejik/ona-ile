@@ -182,11 +182,12 @@ describe('props', () => {
 
 describe('kiosks and trees', () => {
   it('places kiosks beside the big roads, never on them, the same way every time', async () => {
+    // Map C1: each spot is seeded by its road segment, not by a running sequence, so no seed is passed.
     const { placeKiosks } = await import('../../src/world/props');
     const zone = realZone();
     const roads = new RoadNetwork(zone);
-    const a = placeKiosks(roads, () => false, seededRandom(5));
-    const b = placeKiosks(roads, () => false, seededRandom(5));
+    const a = placeKiosks(roads, () => false);
+    const b = placeKiosks(roads, () => false);
     expect(a.length).toBeGreaterThan(20);
     expect(a).toEqual(b);
     for (const k of a) {

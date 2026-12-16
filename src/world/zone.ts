@@ -95,7 +95,85 @@ export interface ZoneCover {
 /** A pothole (REAL-5): [x, y, radius in metres, deep (1) or shallow (0)]. */
 export type ZonePothole = [number, number, number, 0 | 1];
 
-export interface Zone {
+/** Map C1: the zone's per-area data is split into square tiles the game loads around the keke. */
+export interface ZoneTiles {
+  /** Tile side in game metres. Tile (col, row) covers x from col × size, y from row × size. */
+  size: number;
+  /** Changes whenever any tile does; on each tile's URL so caches never mix builds. */
+  v?: string;
+  /** The tiles that have a file: [col, row]. */
+  keys: [number, number][];
+}
+
+/** The data that lives in tiles: everything here belongs to the tile its centre is in. */
+export interface ZoneArea {
+  /** Each building is [levels, x0, y0, x1, y1, ...], counter-clockwise. */
+  buildings: number[][];
+  /** One bit mask per building: bit i set when the wall from corner i to i + 1 is a shop front. */
+  fronts: number[];
+  /** Places of worship from OpenStreetMap: [building index, 0 mosque or 1 church]. */
+  worship: [number, 0 | 1][];
+  /** Compound walls along the streets: [x0, y0, x1, y1]. */
+  walls: [number, number, number, number][];
+  /** Metal gates in the compound walls: [x0, y0, x1, y1], along the wall they stand in. */
+  gates: [number, number, number, number][];
+  /** Real trees from canopy data: [x, y, height in metres]. */
+  trees: [number, number, number][];
+  /** Filling-station canopies beside the road: [cx, cy, ux, uy, half length, half depth]. */
+  canopies: [number, number, number, number, number, number][];
+  /** Market stalls, same form as canopies. */
+  stalls: [number, number, number, number, number, number][];
+}
+
+export const AREA_PARTS = [
+  'buildings',
+  'fronts',
+  'worship',
+  'walls',
+  'gates',
+  'trees',
+  'canopies',
+  'stalls',
+] as const satisfies readonly (keyof ZoneArea)[];
+
+/** Checks a tile file, so a bad one fails with a clear message. Missing parts are empty. */
+export function parseArea(data: unknown): ZoneArea {
+  const a = data as Partial<ZoneArea> | null;
+  if (!a || typeof a !== 'object') throw new Error('Tile file is not an object');
+  const out = {} as Record<keyof ZoneArea, unknown[]>;
+  for (const k of AREA_PARTS) out[k] = Array.isArray(a[k]) ? a[k] : [];
+  if (out.fronts.length !== out.buildings.length) throw new Error('Tile file: fronts and buildings differ');
+  return out as unknown as ZoneArea;
+}
+
+/** One area from several tiles; worship indices are shifted to the merged building list. */
+export function mergeAreas(areas: Iterable<ZoneArea>): ZoneArea {
+  const out: ZoneArea = {
+    buildings: [],
+    fronts: [],
+    worship: [],
+    walls: [],
+    gates: [],
+    trees: [],
+    canopies: [],
+    stalls: [],
+  };
+  for (const a of areas) {
+    const base = out.buildings.length;
+    out.buildings.push(...a.buildings);
+    out.fronts.push(...a.fronts);
+    out.worship.push(...a.worship.map(([bi, k]): [number, 0 | 1] => [bi + base, k]));
+    out.walls.push(...a.walls);
+    out.gates.push(...a.gates);
+    out.trees.push(...a.trees);
+    out.canopies.push(...a.canopies);
+    out.stalls.push(...a.stalls);
+  }
+  return out;
+}
+
+/** A zone file holds the whole map's light data; with `tiles`, its per-area parts are empty and live in tiles. */
+export interface Zone extends ZoneArea {
   id: string;
   title: string;
   scale: number;
@@ -106,8 +184,6 @@ export interface Zone {
   nodes: Vec2[];
   roads: ZoneRoad[];
   roundabouts: ZoneRoundabout[];
-  /** Each building is [levels, x0, y0, x1, y1, ...], counter-clockwise. */
-  buildings: number[][];
   spots: ZoneSpot[];
   notebook: ZoneNotebookPlace[];
   /** Empty for zones built without an overrides file. */
@@ -117,22 +193,10 @@ export interface Zone {
   /** Null for flat zones (built without an overrides file). */
   terrain: ZoneTerrain | null;
   cover: ZoneCover | null;
-  /** Real trees from canopy data: [x, y, height in metres]. Empty when the zone has none. */
-  trees: [number, number, number][];
   /** Rivers and streams from OpenStreetMap: width in metres and the centre line. */
   rivers: { w: number; p: [number, number][] }[];
-  /** One bit mask per building: bit i set when the wall from corner i to i + 1 is a shop front. */
-  fronts: number[];
-  /** Compound walls along the streets: [x0, y0, x1, y1]. */
-  walls: [number, number, number, number][];
-  /** Metal gates in the compound walls: [x0, y0, x1, y1], along the wall they stand in. */
-  gates: [number, number, number, number][];
-  /** Places of worship from OpenStreetMap: [building index, 0 mosque or 1 church]. */
-  worship: [number, 0 | 1][];
-  /** Filling-station canopies beside the road: [cx, cy, ux, uy, half length, half depth]. */
-  canopies: [number, number, number, number, number, number][];
-  /** Market stalls, same form as canopies. */
-  stalls: [number, number, number, number, number, number][];
+  /** Map C1: where the per-area data lives. Null for a zone file that holds it all. */
+  tiles: ZoneTiles | null;
 }
 
 /** Checks the fields the game relies on, so a bad file fails with a clear message. */
@@ -161,6 +225,7 @@ export function parseZone(data: unknown): Zone {
     worship: Array.isArray(z.worship) ? z.worship : [],
     canopies: Array.isArray(z.canopies) ? z.canopies : [],
     stalls: Array.isArray(z.stalls) ? z.stalls : [],
+    tiles: z.tiles && typeof z.tiles.size === 'number' && Array.isArray(z.tiles.keys) ? z.tiles : null,
   } as Zone;
 }
 
@@ -168,4 +233,9 @@ export async function loadZone(url: string): Promise<Zone> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Couldn't load the map (HTTP ${res.status})`);
   return parseZone(await res.json());
+}
+
+/** Where tile (col, row) of the zone at `zoneUrl` (…/<id>.json) is: …/<id>/t<col>_<row>.json?v=<version>. */
+export function tileUrl(zoneUrl: string, col: number, row: number, version?: string): string {
+  return `${zoneUrl.replace(/\.json$/, '')}/t${col}_${row}.json${version ? `?v=${version}` : ''}`;
 }
