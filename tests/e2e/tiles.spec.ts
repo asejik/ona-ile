@@ -16,16 +16,21 @@ test('tiles load around the keke wherever it goes (Map C1)', async ({ page }) =>
   }));
   expect(start.furnished).toBeGreaterThan(4);
 
-  // Across the zone to the far corner of the road network.
+  // Across the zone: the road node furthest from the start that is still well inside the map (not at its edge,
+  // where there are fewer tiles around).
   const far = await page.evaluate(async () => {
     const zone = await (await fetch('./zones/zone1-post-office.json')).json();
     const p = window.__ona.player!;
-    let best = zone.nodes[0] as [number, number];
+    const [x0, y0, x1, y1] = zone.bounds as number[];
+    const inside = (n: [number, number]) =>
+      n[0] > x0! + 500 && n[0] < x1! - 500 && n[1] > y0! + 500 && n[1] < y1! - 500;
+    let best: [number, number] = [p.x, p.y];
     for (const n of zone.nodes as [number, number][])
-      if (Math.hypot(n[0] - p.x, n[1] - p.y) > Math.hypot(best[0] - p.x, best[1] - p.y)) best = n;
+      if (inside(n) && Math.hypot(n[0] - p.x, n[1] - p.y) > Math.hypot(best[0] - p.x, best[1] - p.y))
+        best = n;
     return { x: best[0], y: best[1] };
   });
-  expect(Math.hypot(far.x - start.x, far.y - start.y)).toBeGreaterThan(1000);
+  expect(Math.hypot(far.x - start.x, far.y - start.y)).toBeGreaterThan(800);
   await page.evaluate(([x, y]) => window.__ona.game!.teleport(x!, y!, 0), [far.x, far.y]);
 
   // The world waits until the ground there has loaded, then the new tiles are built one a frame.
