@@ -509,6 +509,317 @@ def shop_fronts_and_walls(buildings, roads, nodes, grid, cell, in_building):
     return fronts, walls, gates
 
 
+# ---------------- Landmarks (Map B2b) -----------------------------------
+# Places of worship, filling stations and markets come from OpenStreetMap points only: no mosque, church,
+# station or market is placed where the map doesn't show one.
+WORSHIP_REACH = 25.0  # a point this close to a building's wall is that building
+WORSHIP_MIN_AREA = 40.0  # m2: smaller footprints are a gatehouse or shed, not the hall
+CANOPY = (7.0, 4.5)  # filling-station canopy half length (along the road) and half depth
+CANOPY_SMALL = (5.0, 3.5)
+CANOPY_APRON = 3.0  # open forecourt between the road's edge and the canopy
+CANOPY_SLIDE = (0, 4, -4, 8, -8, 12, -12, 16, -16)  # metres along the road to find a clear spot
+CANOPY_REACH = 40.0  # a fuel point further than this from a road of 6 m or more gets no canopy
+CANOPY_CLEARS = 150.0  # m2: footprints this small under a canopy are the canopy or a kiosk, and go
+CANOPY_TRACED = 450.0  # m2: a larger footprint touching the fuel point itself is the canopy, traced as a building
+CANOPY_TRACED_NEAR = 12.0
+MARKET_MERGE = 60.0  # market points this close together are one market
+MARKET_REACH = 30.0  # stalls stand within this square around the market's point
+STALL = (1.5, 1.4)  # stall half length (along the aisle) and half depth
+STALL_STEP = (3.4, 4.4)  # stall spacing along and across the aisles
+STALLS_MAX = 48
+
+
+def _poly_hit(xs, ys, x, y):
+    hit = False
+    for i in range(len(xs)):
+        j = i - 1
+        if (ys[i] > y) != (ys[j] > y) and x < (xs[j] - xs[i]) * (y - ys[i]) / (ys[j] - ys[i]) + xs[i]:
+            hit = not hit
+    return hit
+
+
+def _seg_dist(x, y, ax, ay, bx, by):
+    dx, dy = bx - ax, by - ay
+    L = dx * dx + dy * dy
+    t = 0 if L == 0 else max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / L))
+    return math.hypot(x - (ax + t * dx), y - (ay + t * dy)), t
+
+
+def _rect_points(cx, cy, ux, uy, a, b, step=1.0):
+    """Points over a rectangle (centre, unit axis u, half sizes a along u and b across), edges included."""
+    vx, vy = -uy, ux
+    na, nb = max(1, int(math.ceil(2 * a / step))), max(1, int(math.ceil(2 * b / step)))
+    for i in range(na + 1):
+        for j in range(nb + 1):
+            s, t = -a + 2 * a * i / na, -b + 2 * b * j / nb
+            yield cx + ux * s + vx * t, cy + uy * s + vy * t
+
+
+def _in_rect(x, y, cx, cy, ux, uy, a, b):
+    dx, dy = x - cx, y - cy
+    return abs(dx * ux + dy * uy) <= a and abs(-dx * uy + dy * ux) <= b
+
+
+def _near_segs(grid, cell, x, y, reach=1):
+    gx, gy = int(math.floor(x / cell)), int(math.floor(y / cell))
+    for i in range(gx - reach, gx + reach + 1):
+        for j in range(gy - reach, gy + reach + 1):
+            yield from grid.get((i, j), [])
+
+
+def _nearest_road(grid, cell, x, y, min_w=0.0, reach=1):
+    best = None
+    for a, b, hw2 in _near_segs(grid, cell, x, y, reach):
+        if 2 * hw2 < min_w:
+            continue
+        d, t = _seg_dist(x, y, a[0], a[1], b[0], b[1])
+        if best is None or d - hw2 < best[0]:
+            best = (d - hw2, a, b, hw2, t)
+    return best
+
+
+def _poly_area(b):
+    xs, ys = b[1::2], b[2::2]
+    return abs(sum(xs[i] * ys[i - 1] - xs[i - 1] * ys[i] for i in range(len(xs)))) / 2
+
+
+def forecourt(c, grid, cell):
+    """The open ground in front of a canopy, from the road's edge to 1 m behind it, as a rectangle."""
+    cx, cy, ux, uy, a, b = c
+    road = _nearest_road(grid, cell, cx, cy, reach=2)
+    d = road[0] if road else CANOPY_APRON
+    nx, ny = -uy, ux
+    # Which way is the road: the side where the edge distance shrinks.
+    if road:
+        _, ra, rb, hw2, t = road
+        qx, qy = ra[0] + (rb[0] - ra[0]) * t, ra[1] + (rb[1] - ra[1]) * t
+        if (qx - cx) * nx + (qy - cy) * ny > 0:
+            nx, ny = -nx, -ny
+    # From d - b (the road's edge, measured from the centre) out to b + 1 behind the canopy.
+    near, far = -(d + b) + 0.5, b + 1
+    mid = (near + far) / 2
+    return cx + nx * mid, cy + ny * mid, ux, uy, a + 2, (far - near) / 2
+
+
+def place_canopies(points, buildings, grid, cell):
+    """Filling-station canopies [cx, cy, ux, uy, a, b] beside the road at each OSM fuel point.
+
+    Footprint data often traces a canopy or forecourt kiosk as a building: footprints of one or two floors
+    under the chosen canopy are removed if they are small (CANOPY_CLEARS) or, up to CANOPY_TRACED, stand at
+    the fuel point itself. Returns canopies and how many footprints went.
+    """
+    def clearable(bi, x, y):
+        b = buildings[bi]
+        if b[0] > 2:
+            return False
+        area = _poly_area(b)
+        if area <= CANOPY_CLEARS:
+            return True
+        xs, ys = b[1::2], b[2::2]
+        d = 0.0 if _poly_hit(xs, ys, x, y) else min(
+            _seg_dist(x, y, xs[i - 1], ys[i - 1], xs[i], ys[i])[0] for i in range(len(xs)))
+        return area <= CANOPY_TRACED and d <= CANOPY_TRACED_NEAR
+
+    canopies = []
+    removed = set()
+    for kind, x, y in points:
+        if kind != "fuel":
+            continue
+        road = _nearest_road(grid, cell, x, y, 6.0, reach=3)
+        if road is None or road[0] > CANOPY_REACH:
+            continue
+        _, ra, rb, hw2, t = road
+        L = math.hypot(rb[0] - ra[0], rb[1] - ra[1])
+        ux, uy = (rb[0] - ra[0]) / L, (rb[1] - ra[1]) / L
+        qx, qy = ra[0] + (rb[0] - ra[0]) * t, ra[1] + (rb[1] - ra[1]) * t
+        side = 1 if (x - qx) * -uy + (y - qy) * ux >= 0 else -1
+        best = None
+        # The point's own side of the road first; a point in a dual road's median may mean either side.
+        for a, b, nx, ny, slide in [(a, b, -uy * sd, ux * sd, sl) for a, b in (CANOPY, CANOPY_SMALL)
+                                    for sd in (side, -side) for sl in CANOPY_SLIDE]:
+            off = hw2 + CANOPY_APRON + b
+            cx, cy = qx + ux * slide + nx * off, qy + uy * slide + ny * off
+            ok, hits = True, set()
+            for px, py in _rect_points(cx, cy, ux, uy, a + 0.5, b + 0.5):
+                if min((_seg_dist(px, py, s0[0], s0[1], s1[0], s1[1])[0] - h for s0, s1, h in
+                        _near_segs(grid, cell, px, py)), default=1e9) < CANOPY_APRON - 1.0:
+                    ok = False
+                    break
+            if not ok:
+                continue
+            for bi, bld in enumerate(buildings):
+                xs, ys = bld[1::2], bld[2::2]
+                if bi in removed or abs(xs[0] - cx) > 60 or abs(ys[0] - cy) > 60:
+                    continue
+                if (any(_in_rect(xs[i], ys[i], cx, cy, ux, uy, a + 0.5, b + 0.5) for i in range(len(xs)))
+                        or any(_poly_hit(xs, ys, px, py) for px, py in _rect_points(cx, cy, ux, uy, a + 0.5, b + 0.5))):
+                    hits.add(bi)
+            if not all(clearable(bi, x, y) for bi in hits):
+                continue
+            cost = sum(_poly_area(buildings[bi]) for bi in hits)
+            if best is None or cost < best[0]:
+                best = (cost, [round(cx, 1), round(cy, 1), round(ux, 4), round(uy, 4), a, b], hits)
+            if cost == 0:
+                break
+        if best is not None:
+            canopies.append(best[1])
+            removed |= best[2]
+    for bi in sorted(removed, reverse=True):
+        buildings.pop(bi)
+    return canopies, len(removed)
+
+
+def place_landmarks(points, buildings, fronts, walls, gates, trees, canopies, grid, cell, in_building):
+    """Mosques and churches (which building) and market stalls, around the canopies already placed.
+
+    `points` is [(kind, x, y)] with kind "mosque", "church", "fuel" or "market". Returns worship
+    [[building index, 0 mosque / 1 church]] and stalls as [cx, cy, ux, uy, a, b] rectangles. Shop fronts on
+    worship buildings are cleared, and compound walls and gates across a forecourt are cut away.
+    """
+    def segs(x, y):
+        gx, gy = int(math.floor(x / cell)), int(math.floor(y / cell))
+        for i in (gx - 1, gx, gx + 1):
+            for j in (gy - 1, gy, gy + 1):
+                yield from grid.get((i, j), [])
+
+    def edge_dist(x, y):
+        return min((_seg_dist(x, y, a[0], a[1], b[0], b[1])[0] - hw2 for a, b, hw2 in segs(x, y)), default=1e9)
+
+    def nearest_road(x, y, min_w=0.0):
+        best = None
+        for a, b, hw2 in segs(x, y):
+            if 2 * hw2 < min_w:
+                continue
+            d, t = _seg_dist(x, y, a[0], a[1], b[0], b[1])
+            if best is None or d - hw2 < best[0]:
+                best = (d - hw2, a, b, hw2, t)
+        return best
+
+    def area(b):
+        xs, ys = b[1::2], b[2::2]
+        return abs(sum(xs[i] * ys[i - 1] - xs[i - 1] * ys[i] for i in range(len(xs)))) / 2
+
+    def building_at(x, y):
+        best = None
+        for bi, b in enumerate(buildings):
+            xs, ys = b[1::2], b[2::2]
+            if min(xs) - WORSHIP_REACH > x or max(xs) + WORSHIP_REACH < x:
+                continue
+            if min(ys) - WORSHIP_REACH > y or max(ys) + WORSHIP_REACH < y:
+                continue
+            if area(b) < WORSHIP_MIN_AREA:
+                continue
+            d = 0.0 if _poly_hit(xs, ys, x, y) else min(
+                _seg_dist(x, y, xs[i - 1], ys[i - 1], xs[i], ys[i])[0] for i in range(len(xs)))
+            if d <= WORSHIP_REACH and (best is None or d < best[0]):
+                best = (d, bi)
+        return None if best is None else best[1]
+
+    worship = {}
+    for kind, x, y in points:
+        if kind in ("mosque", "church"):
+            bi = building_at(x, y)
+            if bi is not None and bi not in worship:
+                worship[bi] = 0 if kind == "mosque" else 1
+                fronts[bi] = 0
+
+    # Open ground: off every road, outside buildings, away from walls and tree trunks.
+    wall_list = walls + gates
+
+    def wall_near(x, y, r):
+        return any(_seg_dist(x, y, w[0], w[1], w[2], w[3])[0] < r for w in wall_list
+                   if min(w[0], w[2]) - r <= x <= max(w[0], w[2]) + r and min(w[1], w[3]) - r <= y <= max(w[1], w[3]) + r)
+
+    def clear(cx, cy, ux, uy, a, b, road_gap):
+        for px, py in _rect_points(cx, cy, ux, uy, a + 0.5, b + 0.5):
+            if in_building(px, py) or edge_dist(px, py) < road_gap:
+                return False
+        for bld in buildings:
+            xs, ys = bld[1::2], bld[2::2]
+            if abs(xs[0] - cx) > 60 or abs(ys[0] - cy) > 60:
+                continue
+            if any(_in_rect(xs[i], ys[i], cx, cy, ux, uy, a + 0.5, b + 0.5) for i in range(len(xs))):
+                return False
+        return True
+
+    def cut_walls(cx, cy, ux, uy, a, b):
+        """Removes the parts of compound walls and gates inside a rectangle; pieces under 1.5 m go too."""
+        for lst in (walls, gates):
+            kept = []
+            for w in lst:
+                L = math.hypot(w[2] - w[0], w[3] - w[1])
+                n = max(1, int(L / 0.25))
+                run, out = None, []
+                for k in range(n + 1):
+                    t = k / n
+                    x, y = w[0] + (w[2] - w[0]) * t, w[1] + (w[3] - w[1]) * t
+                    inside_r = _in_rect(x, y, cx, cy, ux, uy, a, b)
+                    if not inside_r:
+                        run = [t, t] if run is None else [run[0], t]
+                    if (inside_r or k == n) and run is not None:
+                        if (run[1] - run[0]) * L >= 1.5:
+                            out.append(run)
+                        run = None
+                if len(out) == 1 and out[0] == [0.0, 1.0]:
+                    kept.append(w)
+                    continue
+                for t0, t1 in out:
+                    kept.append([round(w[0] + (w[2] - w[0]) * t0, 1), round(w[1] + (w[3] - w[1]) * t0, 1),
+                                 round(w[0] + (w[2] - w[0]) * t1, 1), round(w[1] + (w[3] - w[1]) * t1, 1)])
+            lst[:] = kept
+
+    for c in canopies:
+        # The forecourt, from the road's edge to behind the canopy, stays open.
+        cut_walls(*forecourt(c, grid, cell))
+
+    markets = []
+    for kind, x, y in points:
+        if kind == "market" and all(math.hypot(x - mx, y - my) > MARKET_MERGE for mx, my in markets):
+            markets.append((x, y))
+    trunks = {}
+    for tx, ty, _ in trees:
+        trunks.setdefault((int(tx // 10), int(ty // 10)), []).append((tx, ty))
+
+    def near_trunk(x, y, r):
+        for i in (int(x // 10) - 1, int(x // 10), int(x // 10) + 1):
+            for j in (int(y // 10) - 1, int(y // 10), int(y // 10) + 1):
+                if any(math.hypot(x - tx, y - ty) < r for tx, ty in trunks.get((i, j), [])):
+                    return True
+        return False
+
+    stalls = []
+    for mx, my in markets:
+        road = nearest_road(mx, my)
+        if road is None:
+            continue
+        _, ra, rb, _, _ = road
+        L = math.hypot(rb[0] - ra[0], rb[1] - ra[1])
+        ux, uy = (rb[0] - ra[0]) / L, (rb[1] - ra[1]) / L
+        vx, vy = -uy, ux
+        cand = []
+        n_u, n_v = int(MARKET_REACH / STALL_STEP[0]), int(MARKET_REACH / STALL_STEP[1])
+        for i in range(-n_u, n_u + 1):
+            for j in range(-n_v, n_v + 1):
+                cx = mx + ux * i * STALL_STEP[0] + vx * j * STALL_STEP[1]
+                cy = my + uy * i * STALL_STEP[0] + vy * j * STALL_STEP[1]
+                cand.append((math.hypot(cx - mx, cy - my), cx, cy))
+        cand.sort()
+        placed = 0
+        for _, cx, cy in cand:
+            if placed >= STALLS_MAX:
+                break
+            a, b = STALL
+            if not clear(cx, cy, ux, uy, a, b, 1.0):
+                continue
+            if wall_near(cx, cy, math.hypot(a, b) + 0.4) or near_trunk(cx, cy, math.hypot(a, b) + 0.4):
+                continue
+            if any(_in_rect(cx, cy, c[0], c[1], c[2], c[3], c[4] + a + 1, c[5] + b + 1) for c in canopies):
+                continue
+            stalls.append([round(cx, 1), round(cy, 1), round(ux, 4), round(uy, 4), a, b])
+            placed += 1
+    return [[bi, k] for bi, k in sorted(worship.items())], stalls
+
+
 DEM_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "dem", "ilorin_glo30")
 TERRAIN_STEP = 20.0  # game metres between height samples
 TERRAIN_MARGIN = 300.0  # past the zone bounds, so the edge of the ground stays in the haze
@@ -861,6 +1172,37 @@ def main(src, dst, overrides_path=None):
             levels = guess_levels()
         add_building(pts, levels)
 
+    # Landmarks from OSM points (ways by their middle).
+    landmark_points = []
+    for e in els:
+        t = e.get("tags", {})
+        name = t.get("name", "").lower()
+        if t.get("amenity") == "fuel":
+            kind = "fuel"
+        elif t.get("amenity") == "marketplace":
+            kind = "market"
+        elif t.get("religion") == "muslim" or "mosque" in name or "masjid" in name:
+            kind = "mosque"
+        elif t.get("amenity") == "place_of_worship" and (t.get("religion") == "christian" or any(
+                k in name for k in ("church", "chapel", "cathedral"))):
+            kind = "church"
+        else:
+            continue
+        if e["type"] == "node":
+            if not inside(e):
+                continue
+            x, y = proj(e)
+        elif e["type"] == "way":
+            ns = [nodes[n] for n in e["nodes"] if n in nodes]
+            if not ns or not all(inside(n) for n in ns):
+                continue
+            ps = [proj(n) for n in ns]
+            x, y = sum(p[0] for p in ps) / len(ps), sum(p[1] for p in ps) / len(ps)
+        else:
+            continue
+        landmark_points.append((kind, x, y))
+    canopies, cleared = place_canopies(landmark_points, buildings, grid, CELL)
+
     # ---------------- Trees and rivers ---------------------------------------
     # Trees where the canopy data sees them, off the roads and out of buildings.
     bcell = {}
@@ -888,7 +1230,8 @@ def main(src, dst, overrides_path=None):
         if not inside({"lon": lon, "lat": lat}):
             continue
         x, y = proj({"lon": lon, "lat": lat})
-        if road_dist(x, y) > 1.0 and not in_building(x, y):
+        if road_dist(x, y) > 1.0 and not in_building(x, y) and not any(
+                _in_rect(x, y, c[0], c[1], c[2], c[3], c[4] + 1, c[5] + 1) for c in canopies):
             trees.append([round(x, 1), round(y, 1), hgt])
     rivers = []
     for w in ways:
@@ -898,6 +1241,9 @@ def main(src, dst, overrides_path=None):
             rivers.append({"w": RIVER_W[kind], "p": [[round(x, 1), round(y, 1)] for x, y in line]})
 
     fronts, walls, gates = shop_fronts_and_walls(buildings, roads, out_nodes, grid, CELL, in_building)
+
+    worship, stalls = place_landmarks(
+        landmark_points, buildings, fronts, walls, gates, trees, canopies, grid, CELL, in_building)
 
     # ---------------- Spots & notebook ------------------------------------
     named = []
@@ -969,6 +1315,9 @@ def main(src, dst, overrides_path=None):
         zone["fronts"] = fronts
         zone["walls"] = walls
         zone["gates"] = gates
+        zone["worship"] = worship
+        zone["canopies"] = canopies
+        zone["stalls"] = stalls
         zone["terrain"] = build_terrain(
             zone["bounds"], lambda x, y: (lon0 + x / kx, lat0 + y / ky), SCALE)
         if (enrich or {}).get("cover"):
@@ -990,6 +1339,8 @@ def main(src, dst, overrides_path=None):
     print(f"nodes={len(out_nodes)} roads={len(roads)} roundabouts={len(roundabouts)} "
           f"buildings={len(buildings)} (dropped {dropped} on roads, trimmed {trimmed}) trees={len(trees)} rivers={len(rivers)} spots={len(spots)} notebook={len(notebook)}"
           f" shops={sum(1 for f in fronts if f)} walls={len(walls)} gates={len(gates)} ({round(sum(math.hypot(w[2] - w[0], w[3] - w[1]) for w in walls))} m)"
+          f" mosques={sum(1 for _, k in worship if k == 0)} churches={sum(1 for _, k in worship if k == 1)}"
+          f" canopies={len(canopies)} (cleared {cleared}) stalls={len(stalls)}"
           + (f" junctions={len(junctions)} potholes={len(zone['potholes'])}"
              f" terrain={zone['terrain']['cols']}x{zone['terrain']['rows']}"
              f" relief={max(zone['terrain']['h'])} m"

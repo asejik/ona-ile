@@ -8,7 +8,18 @@ import { KIOSK_COLOURS, TREE_GREENS } from '../world/props';
 import type { RoadNetwork } from '../world/roads';
 import type { Terrain } from '../world/terrain';
 import { COVER_RANGE, coverTintBytes } from '../world/cover';
-import { pitchedRoof, roofKind } from '../world/roofs';
+import {
+  CANOPY_FASCIA,
+  CANOPY_H,
+  boxCorners,
+  canopyParts,
+  churchTower,
+  mosqueParts,
+  prism,
+  prismParts,
+  stallParts,
+} from '../world/landmarks';
+import { fitRect, pitchedRoof, roofKind } from '../world/roofs';
 import type { Zone, ZoneCover } from '../world/zone';
 
 type Pt = readonly [number, number];
@@ -399,6 +410,41 @@ const TANKS: [string, number][] = [
   ['#2B2D30', 3],
   ['#2F5D8C', 1],
 ];
+/** Mosques: white walls, green dome and minaret cap, gold finials. */
+const MOSQUE_WALL = col('#F2EEE4');
+const MOSQUE_GREEN = col('#3E8A5C');
+const GOLD = col('#C9A64A');
+/** Churches: pale walls and a white cross. */
+const CHURCH_WALL = col('#EFE9DA');
+const CROSS = col('#F7F4EC');
+/** Filling-station canopy bands: invented colours, no brand's. */
+const FASCIAS: [string, number][] = [
+  ['#1F8A8A', 1],
+  ['#6B4FA0', 1],
+  ['#2F6DB5', 1],
+];
+const CANOPY_POST = col('#D9D6CF');
+const CANOPY_SOFFIT = col('#E8E6E0');
+const CANOPY_TOP = col('#B9B4AA');
+const ISLAND = col('#A9A39A');
+/** Market stalls: sheets and tarpaulins over wooden tables piled with goods. */
+const STALL_ROOFS: [string, number][] = [
+  ['#8A5236', 2],
+  ['#9AA0A4', 2],
+  ['#2F6DB5', 1],
+  ['#3D7A4A', 1],
+  ['#B5402F', 1],
+];
+const STALL_WOOD = col('#7E5F3F');
+const STALL_POST = col('#5A4A3A');
+const GOODS: [string, number][] = [
+  ['#C8372D', 2], // tomatoes and peppers
+  ['#E0B12E', 2], // garri and grain
+  ['#7A5A3A', 1], // yams
+  ['#3D7A4A', 1], // vegetables
+  ['#2F6DB5', 1], // cloth
+  ['#E07A2E', 1], // oranges
+];
 /** Red laterite dust splashed up the foot of every wall. */
 const DUST = col('#A8714B');
 
@@ -544,7 +590,9 @@ function pushTris(t: Chunk, tris: number[], base: number, c: THREE.Color): void 
 /**
  * Footprints extruded by storey count with painted walls and windows, pitched sheet roofs on houses and
  * flat concrete roofs (some with a water tank) on the rest, shop fronts facing main roads, compound walls
- * with metal gates along the streets, and kiosks. Grouped into 170 m chunks (shop fronts into 340 m chunks).
+ * with metal gates along the streets, and kiosks. Mosques get a dome and minaret, churches a tower and
+ * cross; filling-station canopies and market stalls stand where the map shows them. Grouped into 170 m
+ * chunks (shop fronts into 340 m chunks).
  */
 export function buildBuildings(zone: Zone, kiosks: Kiosk[], terrain: Terrain): THREE.Mesh[] {
   const CH = 170;
@@ -594,16 +642,42 @@ export function buildBuildings(zone: Zone, kiosks: Kiosk[], terrain: Terrain): T
     return base;
   };
 
+  const worship = new Map(zone.worship);
   zone.buildings.forEach((b, bi) => {
     const levels = b[0]!;
     const p = b.slice(1);
     const h = levels * floorH + 0.45 + (bi % 5) * 0.1;
     const seed = hash(bi);
-    const wall = pick(PAINTS, seed);
+    const faith = worship.get(bi);
+    const wall = faith === 0 ? MOSQUE_WALL : faith === 1 ? CHURCH_WALL : pick(PAINTS, seed);
     const base = baseOf(p);
     const t = chunk(chunks, CH, p[0]!, p[1]!);
     const plan = roofKind(p, levels, seed >>> 7);
-    if (plan.kind === 'flat') {
+    if (faith === 0) {
+      // A mosque: flat roof behind a parapet, a dome on it and a minaret at a corner.
+      walls(t, p, base, base + h + PARAPET, wall, true, levels + 0.3);
+      cap(t, p, base + h, wall);
+      const m = mosqueParts(fitRect(p), h);
+      pushTris(t, m.white, base, wall);
+      pushTris(t, m.green, base, MOSQUE_GREEN);
+      pushTris(t, m.gold, base, GOLD);
+    } else if (faith === 1) {
+      // A church: a gable roof where the hall is near-rectangular, and a square tower with a cross.
+      const rect = fitRect(p);
+      if (plan.kind === 'flat') {
+        walls(t, p, base, base + h + PARAPET, wall, true, levels + 0.3);
+        cap(t, p, base + h, pick(CONCRETE, seed >>> 11));
+      } else {
+        walls(t, p, base, base + h, wall, true);
+        const roof = pitchedRoof(plan.rect, 'gable', h);
+        pushTris(t, roof.roof, base, pick(SHEETS, seed >>> 11));
+        pushTris(t, roof.gables, base, wall);
+      }
+      const tower = churchTower(plan.kind === 'flat' ? rect : plan.rect, h);
+      pushTris(t, tower.wall, base, wall);
+      pushTris(t, tower.cap, base, pick(SHEETS, seed >>> 11));
+      pushTris(t, tower.cross, base, CROSS);
+    } else if (plan.kind === 'flat') {
       walls(t, p, base, base + h + PARAPET, wall, true, levels + 0.3);
       cap(t, p, base + h, pick(CONCRETE, seed >>> 11));
       if ((seed >>> 13) % 3 === 0) waterTank(t, p, base + h, pick(TANKS, seed >>> 17));
@@ -628,6 +702,39 @@ export function buildBuildings(zone: Zone, kiosks: Kiosk[], terrain: Terrain): T
         );
       }
     }
+  });
+
+  zone.canopies.forEach((c, ci) => {
+    const t = chunk(chunks, CH, c[0], c[1]);
+    const corners = boxCorners(c);
+    let high = -Infinity;
+    for (let i = 0; i < corners.length; i += 2) high = Math.max(high, ground(corners[i]!, corners[i + 1]!));
+    const fascia = pick(FASCIAS, hash(ci, 53));
+    const slab = prismParts(corners, CANOPY_H, CANOPY_H + CANOPY_FASCIA);
+    pushTris(t, slab.sides, high, fascia);
+    pushTris(t, slab.top, high, CANOPY_TOP);
+    pushTris(t, slab.bottom, high, CANOPY_SOFFIT);
+    const parts = canopyParts(c);
+    // Posts from their own foot up to the canopy, which sits level at the highest corner.
+    for (const q of parts.posts) {
+      const g = ground(q[0]!, q[1]!);
+      pushTris(t, prism(q, -0.3, high - g + CANOPY_H), g, CANOPY_POST);
+    }
+    for (const q of parts.islands) pushTris(t, prism(q, -0.3, 0.22), ground(q[0]!, q[1]!), ISLAND);
+    for (const q of parts.pumps) pushTris(t, prism(q, 0, 1.75), ground(q[0]!, q[1]!), fascia);
+  });
+
+  zone.stalls.forEach((st, si) => {
+    const t = chunk(chunks, CH, st[0], st[1]);
+    const g = ground(st[0], st[1]);
+    const m = stallParts(st);
+    const h = hash(si, 61);
+    const roof = pick(STALL_ROOFS, h);
+    pushTris(t, m.posts, g, STALL_POST);
+    pushTris(t, m.roofTop, g, roof);
+    pushTris(t, m.roofUnder, g, roof.clone().multiplyScalar(0.7));
+    pushTris(t, m.table, g, STALL_WOOD);
+    pushTris(t, m.goods, g, pick(GOODS, h >>> 9));
   });
 
   const roofGrey = col('#7D8288');
