@@ -6,7 +6,7 @@
  */
 import type { Warden } from '../sim/wardens';
 import type { Island } from '../world/props';
-import type { Zone } from '../world/zone';
+import type { Zone, ZoneArea } from '../world/zone';
 import { drawMark, drawRoadLabel, labelSpots, type Box, type MapMark } from './mapdraw';
 
 /** Metres shown from the centre to the edge. */
@@ -28,6 +28,8 @@ export function shortName(name: string): string {
 }
 
 export interface Minimap {
+  /** Map C1: a tile's buildings, painted in when its data arrives. */
+  addArea(area: ZoneArea): void;
   /** Marks: waiting passengers, the drop-off and notebook places; off-map ones stick to the rim. */
   draw(player: { x: number; y: number; h: number }, wardens: Warden[], dt: number, marks?: MapMark[]): void;
 }
@@ -45,24 +47,11 @@ export function createMinimap(
   const map = document.createElement('canvas');
   map.width = Math.ceil((bx1 - bx0 + 120) * PPM);
   map.height = Math.ceil((by1 - by0 + 120) * PPM);
-  {
-    const g = map.getContext('2d')!;
-    const X = (x: number) => (x - X0) * PPM;
-    const Y = (y: number) => (Y1 - y) * PPM;
-    g.fillStyle = '#C79466';
-    g.fillRect(0, 0, map.width, map.height);
-    g.fillStyle = '#E9D6B4';
-    for (const b of zone.buildings) {
-      g.beginPath();
-      for (let i = 1; i < b.length; i += 2) {
-        const x = X(b[i]!);
-        const y = Y(b[i + 1]!);
-        if (i === 1) g.moveTo(x, y);
-        else g.lineTo(x, y);
-      }
-      g.closePath();
-      g.fill();
-    }
+  const g = map.getContext('2d')!;
+  const X = (x: number) => (x - X0) * PPM;
+  const Y = (y: number) => (Y1 - y) * PPM;
+  /** Roads and roundabout islands, drawn over the buildings. */
+  const drawRoads = () => {
     g.lineCap = 'round';
     g.lineJoin = 'round';
     for (const pass of [0, 1]) {
@@ -84,11 +73,44 @@ export function createMinimap(
       g.arc(X(r.x), Y(r.y), r.island * PPM, 0, Math.PI * 2);
       g.fill();
     }
-  }
+  };
+  g.fillStyle = '#C79466';
+  g.fillRect(0, 0, map.width, map.height);
+  drawRoads();
 
   const spots = labelSpots(zone, 90);
   let since = Infinity;
   return {
+    addArea(area) {
+      if (!area.buildings.length) return;
+      // Buildings go under the roads: paint them, then the roads again over the same patch only.
+      let x0 = Infinity;
+      let y0 = Infinity;
+      let x1 = -Infinity;
+      let y1 = -Infinity;
+      g.fillStyle = '#E9D6B4';
+      for (const b of area.buildings) {
+        g.beginPath();
+        for (let i = 1; i < b.length; i += 2) {
+          const x = X(b[i]!);
+          const y = Y(b[i + 1]!);
+          x0 = Math.min(x0, x);
+          x1 = Math.max(x1, x);
+          y0 = Math.min(y0, y);
+          y1 = Math.max(y1, y);
+          if (i === 1) g.moveTo(x, y);
+          else g.lineTo(x, y);
+        }
+        g.closePath();
+        g.fill();
+      }
+      g.save();
+      g.beginPath();
+      g.rect(x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2);
+      g.clip();
+      drawRoads();
+      g.restore();
+    },
     draw(p, wardens, dt, marks = []) {
       since += dt;
       if (since < MIN_INTERVAL) return;

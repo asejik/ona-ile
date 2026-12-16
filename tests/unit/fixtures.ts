@@ -1,6 +1,13 @@
 import zoneJson from '../../public/zones/zone1-post-office.json?raw';
 import type { Zone } from '../../src/world/zone';
-import { parseZone } from '../../src/world/zone';
+import { mergeAreas, parseArea, parseZone } from '../../src/world/zone';
+
+/** Map C1: the zone's tiles, as the build wrote them. */
+const tileFiles = import.meta.glob<string>('../../public/zones/zone1-post-office/t*.json', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
 
 /**
  * A tiny hand-made zone: an east-west road (one-way) meeting a north-south road at (0, 0),
@@ -36,8 +43,21 @@ export function tinyZone(): Zone {
 }
 
 let real: Zone | undefined;
-/** The real Post Office and Unity Road zone, built by tools/build_zone.py. */
+/** The real Post Office and Unity Road zone, built by tools/build_zone.py, with all its tiles merged in. */
 export function realZone(): Zone {
-  real ??= parseZone(JSON.parse(zoneJson));
+  real ??= {
+    ...parseZone(JSON.parse(zoneJson)),
+    ...mergeAreas(Object.values(tileFiles).map((t) => parseArea(JSON.parse(t)))),
+  };
   return real;
+}
+
+/** Each tile file's data by its key "col,row". */
+export function realTiles(): Map<string, ReturnType<typeof parseArea>> {
+  const out = new Map<string, ReturnType<typeof parseArea>>();
+  for (const [path, text] of Object.entries(tileFiles)) {
+    const m = /t(-?\d+)_(-?\d+)\.json$/.exec(path)!;
+    out.set(`${m[1]},${m[2]}`, parseArea(JSON.parse(text)));
+  }
+  return out;
 }

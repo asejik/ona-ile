@@ -66,7 +66,8 @@ function widestGapAngles(j: ZoneJunction): number[] {
 }
 
 /**
- * Places a post for every junction. `blocked` says whether a spot is inside a building or kiosk.
+ * Places a post for every junction that `only` accepts (a tile takes the junctions inside it). `blocked` says
+ * whether a spot is inside a building or by a tree; kiosks keep clear of junction corners (props.ts).
  * Roundabouts carry their posts on the island, either side of the warden in the middle.
  */
 export function placeSignPosts(
@@ -74,11 +75,13 @@ export function placeSignPosts(
   roads: RoadNetwork,
   islands: Island[],
   blocked: (x: number, y: number) => boolean,
+  only: (j: ZoneJunction) => boolean = () => true,
 ): SignPost[] {
   const posts: SignPost[] = [];
   const clear = (x: number, y: number) => roads.nearest(x, y).dist > KERB_CLEAR && !blocked(x, y);
 
   for (const j of zone.junctions) {
+    if (!only(j)) continue;
     const plates = platesFor(j);
     if (j.rb !== undefined) {
       const rb = zone.roundabouts[j.rb]!;

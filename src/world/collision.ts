@@ -1,7 +1,7 @@
 import { boxCorners, canopyParts } from './landmarks';
 import { circlePolygon, roundaboutIslands } from './props';
 import { clamp } from './roads';
-import type { Zone } from './zone';
+import type { Zone, ZoneArea } from './zone';
 
 interface Obstacle {
   /** Flat polygon [x0, y0, x1, y1, ...], counter-clockwise. */
@@ -11,6 +11,8 @@ interface Obstacle {
   miny: number;
   maxx: number;
   maxy: number;
+  /** Last query that looked at this obstacle, so one reached from two grid cells is tested once. */
+  seen: number;
 }
 
 export interface CollisionResult {
@@ -25,34 +27,83 @@ export interface CollisionResult {
 const CELL = 16;
 const key = (gx: number, gy: number) => (gx + 4096) * 8192 + (gy + 4096);
 
-/** Static obstacles: building footprints, compound walls, canopy posts and pump islands, market stalls, roundabout islands and any extra props (kiosks). */
+/** The solid things of one area (a tile or a whole zone): footprints, compound walls, canopy posts and pump islands, market stalls. */
+export function areaPolygons(
+  area: Pick<ZoneArea, 'buildings' | 'walls' | 'canopies' | 'stalls'>,
+): number[][] {
+  const out: number[][] = [];
+  for (const b of area.buildings) out.push(b.slice(1));
+  for (const w of area.walls) out.push(wallPolygon(w));
+  for (const c of area.canopies) {
+    const parts = canopyParts(c);
+    out.push(...parts.posts, ...parts.islands);
+  }
+  for (const st of area.stalls) out.push(boxCorners(st));
+  return out;
+}
+
+/**
+ * Static obstacles: building footprints, compound walls, canopy posts and pump islands, market stalls,
+ * roundabout islands and any extra props (kiosks). Map C1: groups of them (one per tile) come and go as
+ * the tiles around the keke load and unload.
+ */
 export class Obstacles {
-  readonly list: Obstacle[] = [];
-  private readonly grid = new Map<number, number[]>();
-  private readonly seen: Uint32Array;
+  private readonly grid = new Map<number, Obstacle[]>();
+  private readonly groups = new Map<string, Obstacle[]>();
   private stamp = 1;
 
-  constructor(zone: Zone, extra: number[][] = []) {
-    for (const b of zone.buildings) this.add(b.slice(1));
-    for (const w of zone.walls) this.add(wallPolygon(w));
-    for (const c of zone.canopies) {
-      const parts = canopyParts(c);
-      for (const q of [...parts.posts, ...parts.islands]) this.add(q);
-    }
-    for (const st of zone.stalls) this.add(boxCorners(st));
-    for (const p of extra) this.add(p);
-    for (const r of roundaboutIslands(zone)) this.add(circlePolygon(r.x, r.y, r.island));
-    this.list.forEach((o, i) => {
+  constructor(zone: Pick<Zone, 'roundabouts'> & Partial<ZoneArea>, extra: number[][] = []) {
+    this.addGroup('', [
+      ...areaPolygons({
+        buildings: zone.buildings ?? [],
+        walls: zone.walls ?? [],
+        canopies: zone.canopies ?? [],
+        stalls: zone.stalls ?? [],
+      }),
+      ...extra,
+      ...roundaboutIslands(zone).map((r) => circlePolygon(r.x, r.y, r.island)),
+    ]);
+  }
+
+  /** Every obstacle there is now. */
+  get list(): readonly Obstacle[] {
+    return [...this.groups.values()].flat();
+  }
+
+  /** Adds polygons under a name, replacing any already there. */
+  addGroup(name: string, polys: number[][]): void {
+    this.removeGroup(name);
+    const list = polys.map(toObstacle);
+    this.groups.set(name, list);
+    for (const o of list) {
       for (let gx = Math.floor(o.minx / CELL); gx <= Math.floor(o.maxx / CELL); gx++) {
         for (let gy = Math.floor(o.miny / CELL); gy <= Math.floor(o.maxy / CELL); gy++) {
           const k = key(gx, gy);
           let cell = this.grid.get(k);
           if (!cell) this.grid.set(k, (cell = []));
-          cell.push(i);
+          cell.push(o);
         }
       }
-    });
-    this.seen = new Uint32Array(this.list.length);
+    }
+  }
+
+  removeGroup(name: string): void {
+    const list = this.groups.get(name);
+    if (!list) return;
+    this.groups.delete(name);
+    const gone = new Set(list);
+    for (const o of list) {
+      for (let gx = Math.floor(o.minx / CELL); gx <= Math.floor(o.maxx / CELL); gx++) {
+        for (let gy = Math.floor(o.miny / CELL); gy <= Math.floor(o.maxy / CELL); gy++) {
+          const k = key(gx, gy);
+          const cell = this.grid.get(k);
+          if (!cell) continue;
+          const left = cell.filter((c) => !gone.has(c));
+          if (left.length) this.grid.set(k, left);
+          else this.grid.delete(k);
+        }
+      }
+    }
   }
 
   /** Moves a circle of radius r at (x, y) out of any obstacle it overlaps. */
@@ -66,10 +117,9 @@ export class Obstacles {
         for (let gy = Math.floor((y - r) / CELL); gy <= Math.floor((y + r) / CELL); gy++) {
           const cell = this.grid.get(key(gx, gy));
           if (!cell) continue;
-          for (const idx of cell) {
-            if (this.seen[idx] === this.stamp) continue;
-            this.seen[idx] = this.stamp;
-            const o = this.list[idx]!;
+          for (const o of cell) {
+            if (o.seen === this.stamp) continue;
+            o.seen = this.stamp;
             if (x + r < o.minx || x - r > o.maxx || y + r < o.miny || y - r > o.maxy) continue;
             const c = closestEdge(o, x, y);
             if (pointInPolygon(o, x, y)) {
@@ -93,20 +143,20 @@ export class Obstacles {
     }
     return { x, y, hit, nx, ny };
   }
+}
 
-  private add(p: number[]): void {
-    let minx = Infinity;
-    let miny = Infinity;
-    let maxx = -Infinity;
-    let maxy = -Infinity;
-    for (let i = 0; i < p.length; i += 2) {
-      minx = Math.min(minx, p[i]!);
-      maxx = Math.max(maxx, p[i]!);
-      miny = Math.min(miny, p[i + 1]!);
-      maxy = Math.max(maxy, p[i + 1]!);
-    }
-    this.list.push({ p, n: p.length / 2, minx, miny, maxx, maxy });
+function toObstacle(p: number[]): Obstacle {
+  let minx = Infinity;
+  let miny = Infinity;
+  let maxx = -Infinity;
+  let maxy = -Infinity;
+  for (let i = 0; i < p.length; i += 2) {
+    minx = Math.min(minx, p[i]!);
+    maxx = Math.max(maxx, p[i]!);
+    miny = Math.min(miny, p[i + 1]!);
+    maxy = Math.max(maxy, p[i + 1]!);
   }
+  return { p, n: p.length / 2, minx, miny, maxx, maxy, seen: 0 };
 }
 
 /** Half thickness of a compound wall as an obstacle (a little more than it looks, so nothing clips it). */

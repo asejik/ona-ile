@@ -16,6 +16,7 @@ The game must show that credit wherever this data is used.
 """
 import array
 import difflib
+import hashlib
 import json
 import math
 import os
@@ -960,6 +961,61 @@ def place_potholes(out_nodes, roads, roundabouts, junctions):
     return out
 
 
+# Map C1: the game streams the per-area data in square tiles around the keke.
+TILE = 250  # metres: at most a few hundred buildings a tile, so one tile's meshes build in one frame
+TILE_PARTS = ("buildings", "fronts", "worship", "walls", "gates", "trees", "canopies", "stalls")
+
+
+def write_tiles(zone, folder):
+    """Moves the per-area data out of `zone` into `folder`/t<col>_<row>.json, one file per tile of TILE
+    metres (col = floor(x / TILE), row = floor(y / TILE)). Each item belongs to the tile of its centre;
+    worship keeps its building index, now counted within the tile. The index lists the tiles that exist."""
+    def key(x, y):
+        return (math.floor(x / TILE), math.floor(y / TILE))
+
+    def centre(b):
+        xs, ys = b[1::2], b[2::2]
+        return sum(xs) / len(xs), sum(ys) / len(ys)
+
+    tiles = {}
+
+    def part(k, name):
+        t = tiles.setdefault(k, {n: [] for n in TILE_PARTS})
+        return t[name]
+
+    worship = dict(zone.get("worship", []))
+    fronts = zone.get("fronts") or [0] * len(zone["buildings"])
+    for bi, b in enumerate(zone["buildings"]):
+        k = key(*centre(b))
+        local = len(part(k, "buildings"))
+        part(k, "buildings").append(b)
+        part(k, "fronts").append(fronts[bi])
+        if bi in worship:
+            part(k, "worship").append([local, worship[bi]])
+    for name in ("walls", "gates"):
+        for w in zone.get(name, []):
+            part(key((w[0] + w[2]) / 2, (w[1] + w[3]) / 2), name).append(w)
+    for name in ("trees", "canopies", "stalls"):
+        for item in zone.get(name, []):
+            part(key(item[0], item[1]), name).append(item)
+
+    os.makedirs(folder, exist_ok=True)
+    for old in os.listdir(folder):
+        if old.startswith("t") and old.endswith(".json"):
+            os.remove(os.path.join(folder, old))
+    version = hashlib.sha256()
+    for (c, r), t in sorted(tiles.items()):
+        text = json.dumps(t, separators=(",", ":")) + "\n"
+        version.update(text.encode("utf-8"))
+        with open(os.path.join(folder, f"t{c}_{r}.json"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    for name in TILE_PARTS:
+        zone[name] = []
+    # The version goes on each tile's URL, so a cached tile from an older build is never mixed with this index.
+    zone["tiles"] = {"size": TILE, "v": version.hexdigest()[:12], "keys": [[c, r] for c, r in sorted(tiles)]}
+    return len(tiles)
+
+
 def main(src, dst, overrides_path=None):
     overrides = json.load(open(overrides_path, encoding="utf-8")) if overrides_path else {}
     name_fixes = overrides.get("roadNames", {})
@@ -1326,7 +1382,11 @@ def main(src, dst, overrides_path=None):
     if name_report is not None:
         # How sure each street name is; read by the junction review page, not by the game.
         zone["nameCheck"] = name_report
-    # .json output is the rebuild's format; .js keeps the prototype's window.ZONE file.
+    # .json output is the rebuild's format: an index plus one file per tile (Map C1). .js keeps the
+    # prototype's window.ZONE file, whole.
+    tile_count = 0
+    if dst.endswith(".json"):
+        tile_count = write_tiles(zone, dst[:-len(".json")])
     with open(dst, "w", encoding="utf-8", newline="\n") as f:
         if dst.endswith(".json"):
             json.dump(zone, f, separators=(",", ":"))
@@ -1346,6 +1406,8 @@ def main(src, dst, overrides_path=None):
              f" relief={max(zone['terrain']['h'])} m"
              + (f" cover={zone['cover']['cols']}x{zone['cover']['rows']}" if "cover" in zone else "")
              if junctions is not None else ""))
+    if tile_count:
+        print(f"tiles={tile_count} of {TILE} m")
     for rb in roundabouts:
         print("  roundabout:", rb["name"], rb["x"], rb["y"], "r=", rb["r"])
 

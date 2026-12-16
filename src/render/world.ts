@@ -20,7 +20,7 @@ import {
   stallParts,
 } from '../world/landmarks';
 import { fitRect, pitchedRoof, roofKind } from '../world/roofs';
-import type { Zone, ZoneCover } from '../world/zone';
+import type { Zone, ZoneArea, ZoneCover } from '../world/zone';
 
 type Pt = readonly [number, number];
 interface Buffers {
@@ -465,7 +465,12 @@ const GATE_HALF = 0.14;
 const SHUTTER_TOP = 2.45;
 const SIGN_TOP = 3.0;
 
-/** A well-mixed hash of a building index, so neighbours don't fall into colour stripes. */
+/** Something's place as a whole number, so its look doesn't depend on which tile or list it came in. */
+function spot(x: number, y: number): number {
+  return Math.imul(Math.round(x * 4), 73856093) ^ Math.imul(Math.round(y * 4), 19349663);
+}
+
+/** A well-mixed hash, so neighbours don't fall into colour stripes. */
 function hash(a: number, b = 0): number {
   let h = Math.imul(a + 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x27d4eb2f, 0xc2b2ae35);
   h ^= h >>> 15;
@@ -594,8 +599,31 @@ function pushTris(t: Chunk, tris: number[], base: number, c: THREE.Color): void 
  * cross; filling-station canopies and market stalls stand where the map shows them. Grouped into 170 m
  * chunks (shop fronts into 340 m chunks).
  */
-export function buildBuildings(zone: Zone, kiosks: Kiosk[], terrain: Terrain): THREE.Mesh[] {
-  const CH = 170;
+/** The two building materials (painted windows, shop fronts): made once and shared by every tile. */
+export interface BuildingMaterials {
+  walls: THREE.MeshLambertMaterial;
+  shops: THREE.MeshLambertMaterial;
+}
+
+export function buildingMaterials(floorH: number): BuildingMaterials {
+  return {
+    walls: new THREE.MeshLambertMaterial({ vertexColors: true, map: windowTexture(floorH) }),
+    shops: new THREE.MeshLambertMaterial({ vertexColors: true, map: shopTexture() }),
+  };
+}
+
+/**
+ * Buildings, walls, gates, canopies, stalls and kiosks of one area (a tile), as meshes in chunks of `CH`
+ * metres. Every look is seeded by where the thing stands, so a tile looks the same each time it loads.
+ */
+export function buildBuildings(
+  zone: ZoneArea,
+  floorH: number,
+  kiosks: Kiosk[],
+  terrain: Terrain,
+  materials: BuildingMaterials,
+  CH = 170,
+): THREE.Mesh[] {
   const chunks = new Map<string, Chunk>();
   const shops = new Map<string, Chunk>();
   const chunk = (map: Map<string, Chunk>, size: number, x: number, y: number) => {
@@ -604,7 +632,6 @@ export function buildBuildings(zone: Zone, kiosks: Kiosk[], terrain: Terrain): T
     if (!t) map.set(k, (t = { p: [], c: [], uv: [] }));
     return t;
   };
-  const floorH = zone.floorH;
   const ground = (x: number, y: number) => terrain.heightAt(x, y);
   const dusty = (c: THREE.Color, k: number) => c.clone().lerp(DUST, k);
 
@@ -646,8 +673,9 @@ export function buildBuildings(zone: Zone, kiosks: Kiosk[], terrain: Terrain): T
   zone.buildings.forEach((b, bi) => {
     const levels = b[0]!;
     const p = b.slice(1);
-    const h = levels * floorH + 0.45 + (bi % 5) * 0.1;
-    const seed = hash(bi);
+    const id = spot(p[0]!, p[1]!);
+    const h = levels * floorH + 0.45 + ((id >>> 3) % 5) * 0.1;
+    const seed = hash(id);
     const faith = worship.get(bi);
     const wall = faith === 0 ? MOSQUE_WALL : faith === 1 ? CHURCH_WALL : pick(PAINTS, seed);
     const base = baseOf(p);
@@ -698,18 +726,18 @@ export function buildBuildings(zone: Zone, kiosks: Kiosk[], terrain: Terrain): T
           [p[2 * i]!, p[2 * i + 1]!],
           [p[2 * j]!, p[2 * j + 1]!],
           base,
-          hash(bi, i),
+          hash(id, i),
         );
       }
     }
   });
 
-  zone.canopies.forEach((c, ci) => {
+  zone.canopies.forEach((c) => {
     const t = chunk(chunks, CH, c[0], c[1]);
     const corners = boxCorners(c);
     let high = -Infinity;
     for (let i = 0; i < corners.length; i += 2) high = Math.max(high, ground(corners[i]!, corners[i + 1]!));
-    const fascia = pick(FASCIAS, hash(ci, 53));
+    const fascia = pick(FASCIAS, hash(spot(c[0], c[1]), 53));
     const slab = prismParts(corners, CANOPY_H, CANOPY_H + CANOPY_FASCIA);
     pushTris(t, slab.sides, high, fascia);
     pushTris(t, slab.top, high, CANOPY_TOP);
@@ -724,11 +752,11 @@ export function buildBuildings(zone: Zone, kiosks: Kiosk[], terrain: Terrain): T
     for (const q of parts.pumps) pushTris(t, prism(q, 0, 1.75), ground(q[0]!, q[1]!), fascia);
   });
 
-  zone.stalls.forEach((st, si) => {
+  zone.stalls.forEach((st) => {
     const t = chunk(chunks, CH, st[0], st[1]);
     const g = ground(st[0], st[1]);
     const m = stallParts(st);
-    const h = hash(si, 61);
+    const h = hash(spot(st[0], st[1]), 61);
     const roof = pick(STALL_ROOFS, h);
     pushTris(t, m.posts, g, STALL_POST);
     pushTris(t, m.roofTop, g, roof);
@@ -745,22 +773,22 @@ export function buildBuildings(zone: Zone, kiosks: Kiosk[], terrain: Terrain): T
     cap(t, k.poly, base + 2.3, roofGrey);
   }
 
-  zone.walls.forEach((w, wi) => {
+  zone.walls.forEach((w) => {
     compoundWall(
       chunk(chunks, CH, w[0], w[1]),
       w,
-      pick(COMPOUND, hash(wi, 77)),
+      pick(COMPOUND, hash(spot(w[0], w[1]), 77)),
       ground,
       COMPOUND_H,
       COMPOUND_HALF,
       0.4,
     );
   });
-  zone.gates.forEach((g, gi) => {
+  zone.gates.forEach((g) => {
     compoundWall(
       chunk(chunks, CH, g[0], g[1]),
       g,
-      pick(GATES, hash(gi, 91)),
+      pick(GATES, hash(spot(g[0], g[1]), 91)),
       ground,
       GATE_H,
       GATE_HALF,
@@ -768,8 +796,6 @@ export function buildBuildings(zone: Zone, kiosks: Kiosk[], terrain: Terrain): T
     );
   });
 
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true, map: windowTexture(floorH) });
-  const shopMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, map: shopTexture() });
   const toMesh = (t: Chunk, m: THREE.Material) => {
     const mesh = meshFrom(t, m);
     mesh.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(t.uv, 2));
@@ -778,8 +804,8 @@ export function buildBuildings(zone: Zone, kiosks: Kiosk[], terrain: Terrain): T
     return mesh;
   };
   return [
-    ...[...chunks.values()].map((t) => toMesh(t, material)),
-    ...[...shops.values()].map((t) => toMesh(t, shopMaterial)),
+    ...[...chunks.values()].map((t) => toMesh(t, materials.walls)),
+    ...[...shops.values()].map((t) => toMesh(t, materials.shops)),
   ];
 }
 
@@ -914,6 +940,8 @@ export interface TreeView {
   readonly objects: THREE.Object3D[];
   /** Draws the nearest trees (at most the quality setting's number). Cheap: re-sorts only now and then. */
   update(player: { x: number; y: number }): void;
+  /** Map C1: the trees of the tiles loaded now; they are drawn from the next update. */
+  setTrees(trees: Tree[]): void;
 }
 
 /**
@@ -925,19 +953,21 @@ export function buildTrees(trees: Tree[], terrain: Terrain, max: number): TreeVi
   trunkG.translate(0, 1.2, 0);
   const crownG = new THREE.IcosahedronGeometry(2.1, 0);
   crownG.translate(0, 3.4, 0);
-  const slots = Math.max(1, Math.min(max, trees.length));
+  const slots = Math.max(1, max);
   const trunks = new THREE.InstancedMesh(trunkG, new THREE.MeshLambertMaterial({ color: '#6B4A33' }), slots);
   const crowns = new THREE.InstancedMesh(crownG, new THREE.MeshLambertMaterial({ color: '#FFFFFF' }), slots);
   // The drawn set moves with the keke, so the meshes' own bounds would go stale.
   trunks.frustumCulled = crowns.frustumCulled = false;
+  trunks.count = crowns.count = 0;
   trunks.castShadow = crowns.castShadow = true;
   const greens = TREE_GREENS.map(col);
-  const matrices = trees.map((t) => {
+  const matrixOf = (t: Tree) => {
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.rotation);
     const s = new THREE.Vector3(t.scale, t.scale * t.stretch, t.scale);
     const p = new THREE.Vector3(t.x, terrain.heightAt(t.x, t.y) - 0.1, -t.y);
     return new THREE.Matrix4().compose(p, q, s);
-  });
+  };
+  let matrices = trees.map(matrixOf);
   let lastX = Infinity;
   let lastY = Infinity;
   const view: TreeView = {
@@ -962,6 +992,11 @@ export function buildTrees(trees: Tree[], terrain: Terrain, max: number): TreeVi
       trunks.count = crowns.count = n;
       trunks.instanceMatrix.needsUpdate = crowns.instanceMatrix.needsUpdate = true;
       if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
+    },
+    setTrees(list) {
+      trees = list;
+      matrices = list.map(matrixOf);
+      lastX = lastY = Infinity;
     },
   };
   return view;

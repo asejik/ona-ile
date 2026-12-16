@@ -2,9 +2,8 @@ import * as THREE from 'three';
 import type { Npc } from '../sim/traffic';
 import type { VehicleState } from '../sim/vehicle';
 import type { Warden } from '../sim/wardens';
-import type { Island, Kiosk, Tree } from '../world/props';
+import type { Island, Tree } from '../world/props';
 import type { RoadNetwork } from '../world/roads';
-import type { SignPost } from '../world/signs';
 import type { Terrain } from '../world/terrain';
 import type { Zone, ZonePothole } from '../world/zone';
 import {
@@ -17,8 +16,15 @@ import {
   type WardenModel,
 } from './models';
 import { buildPotholes } from './potholes';
-import { buildSignPosts } from './signs';
-import { buildBuildings, buildGround, buildIslands, buildRivers, buildRoads, buildTrees } from './world';
+import {
+  buildGround,
+  buildIslands,
+  buildRivers,
+  buildRoads,
+  buildTrees,
+  buildingMaterials,
+  type BuildingMaterials,
+} from './world';
 
 const HAZE = '#E6CFA8';
 const CAR_COLOURS = ['#F1F1EE', '#B9BCC0', '#6D1F2B', '#24477A', '#1B1B1B', '#B08A3E', '#E3E1DA'];
@@ -26,13 +32,9 @@ const KEKE_ROOFS = ['#1D3B2C', '#2C2C2C', '#5B2B1F'];
 const DRIVER_SHIRTS = ['#3D6FB6', '#E2E2DC', '#7B3F2B', '#2E7D4F'];
 
 export interface SceneWorld {
-  kiosks: Kiosk[];
-  trees: Tree[];
   islands: Island[];
   wardens: Warden[];
   npcs: Npc[];
-  /** Street name plates and signposts (NAV-2, NAV-3). */
-  signPosts: SignPost[];
   /** Potholes (REAL-5), already kept clear of the stops. */
   potholes: ZonePothole[];
   /** The ground's height (M4c). */
@@ -58,6 +60,29 @@ export interface GameScene {
   /** For adding ride and notebook markers. */
   readonly three: THREE.Scene;
   readonly keke: THREE.Group;
+  /** Map C1: the meshes of one tile come in when it is furnished and go when it is dropped. */
+  addTile(key: string, objects: THREE.Object3D[]): void;
+  removeTile(key: string): void;
+  /** The trees of the tiles loaded now. */
+  setTrees(trees: Tree[]): void;
+  /** The building materials every tile shares. */
+  readonly materials: BuildingMaterials;
+}
+
+/** Frees a tile's GPU buffers and its own textures; the shared building materials stay. */
+function dispose(objects: THREE.Object3D[], keep: Set<THREE.Material>): void {
+  for (const root of objects) {
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.geometry.dispose();
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        if (keep.has(m)) continue;
+        (m as THREE.MeshLambertMaterial).map?.dispose();
+        m.dispose();
+      }
+    });
+  }
 }
 
 const angDiff = (from: number, to: number) => {
@@ -105,12 +130,13 @@ export function createScene(
   const pitch = (x: number, y: number, h: number) => Math.atan(terrain.grade(x, y, h));
   scene.add(...buildGround(zone, rand, terrain));
   scene.add(...buildRoads(zone, roads, terrain));
-  scene.add(...buildBuildings(zone, world.kiosks, terrain));
-  const trees = buildTrees(world.trees, terrain, opts.trees);
+  const materials = buildingMaterials(zone.floorH);
+  const shared = new Set<THREE.Material>([materials.walls, materials.shops]);
+  const tiles = new Map<string, THREE.Object3D[]>();
+  const trees = buildTrees([], terrain, opts.trees);
   scene.add(...trees.objects);
   scene.add(...buildRivers(zone, terrain));
   scene.add(...buildIslands(world.islands, terrain));
-  scene.add(...buildSignPosts(world.signPosts, terrain));
   scene.add(...buildPotholes(world.potholes, terrain));
 
   // The player's keke, with Ayo at the handlebar.
@@ -161,6 +187,22 @@ export function createScene(
     stats: { calls: 0, triangles: 0 },
     three: scene,
     keke,
+    materials,
+    addTile(key, objects) {
+      api.removeTile(key);
+      tiles.set(key, objects);
+      if (objects.length) scene.add(...objects);
+    },
+    removeTile(key) {
+      const objects = tiles.get(key);
+      if (!objects) return;
+      tiles.delete(key);
+      if (objects.length) scene.remove(...objects);
+      dispose(objects, shared);
+    },
+    setTrees(list) {
+      trees.setTrees(list);
+    },
     resize() {
       const w = canvas.clientWidth || window.innerWidth;
       const h = canvas.clientHeight || window.innerHeight;
