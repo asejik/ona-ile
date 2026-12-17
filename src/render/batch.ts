@@ -15,6 +15,9 @@ export class TileBatch {
     this.mesh = new THREE.BatchedMesh(16, vertices, 0, material);
     this.mesh.name = name;
     this.mesh.receiveShadow = true;
+    // three.js works out a BatchedMesh's bounding sphere once and keeps it, so the whole layer would be culled
+    // as soon as the camera stopped seeing the tiles it first held. Each piece is still culled on its own.
+    this.mesh.frustumCulled = false;
   }
 
   /** Puts `geometry` in as tile `key`'s piece (replacing any it had); an empty geometry just removes it. */
