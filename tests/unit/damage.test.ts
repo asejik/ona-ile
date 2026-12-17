@@ -9,6 +9,7 @@ import {
   kerbDamage,
   repairCost,
   repairQuote,
+  startsPulling,
 } from '../../src/sim/damage';
 import { KEKE, createVehicle, stepVehicle, type DriveEnvironment } from '../../src/sim/vehicle';
 import { RoadNetwork } from '../../src/world/roads';
@@ -125,5 +126,17 @@ describe("Oga Lati's workshop (DMG-4)", () => {
 
   it('is the same place every time', () => {
     expect(placeWorkshop(zone, roads, spots)).toEqual(shop);
+  });
+});
+
+describe('the pull warning (DMG-3)', () => {
+  it('fires once, when damage first takes the keke past the point where the steering pulls', () => {
+    expect(startsPulling(48, 50)).toBe(false);
+    expect(startsPulling(49.5, 50.4)).toBe(true);
+    expect(handling(50.4).pull).toBeGreaterThan(0);
+    expect(startsPulling(50.4, 60)).toBe(false);
+    expect(startsPulling(20, 100)).toBe(true);
+    // A repair brings it back under, so the next crash past 50% warns again.
+    expect(startsPulling(30, 55)).toBe(true);
   });
 });

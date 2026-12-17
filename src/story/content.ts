@@ -142,6 +142,8 @@ export const LATI = {
   patch:
     'Keep your money. I have tied it with wire and prayer. It will move, but come back and let me do it properly.',
   broke: 'No money? Go and carry two passengers, then come back. The keke is not going anywhere without you.',
+  /** DMG-3: told when damage first makes the steering pull, and on return while it still does. */
+  pulling: 'The steering is pulling right. Oga Lati can fix it: the spanner on the map.',
   tow: "I heard you broke down. Don't worry, my boys are coming with the rope. We will pull it to my workshop.",
 };
 
