@@ -1,6 +1,6 @@
 import zoneJson from '../../public/zones/zone1-post-office.json?raw';
 import type { Zone } from '../../src/world/zone';
-import { mergeAreas, parseArea, parseZone } from '../../src/world/zone';
+import { mergeAreas, parseArea, parseZone, wholeGrids } from '../../src/world/zone';
 
 /** Map C1: the zone's tiles, as the build wrote them. */
 const tileFiles = import.meta.glob<string>('../../public/zones/zone1-post-office/t*.json', {
@@ -45,10 +45,12 @@ export function tinyZone(): Zone {
 let real: Zone | undefined;
 /** The real Post Office and Unity Road zone, built by tools/build_zone.py, with all its tiles merged in. */
 export function realZone(): Zone {
-  real ??= {
-    ...parseZone(JSON.parse(zoneJson)),
-    ...mergeAreas(Object.values(tileFiles).map((t) => parseArea(JSON.parse(t)))),
-  };
+  if (!real) {
+    const index = parseZone(JSON.parse(zoneJson));
+    const areas = Object.values(tileFiles).map((t) => parseArea(JSON.parse(t)));
+    // Map C2a: the heights and land cover come back whole from the tiles' patches.
+    real = { ...index, ...mergeAreas(areas), ...wholeGrids(index, areas) };
+  }
   return real;
 }
 

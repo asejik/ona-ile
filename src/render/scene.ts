@@ -2,8 +2,7 @@ import * as THREE from 'three';
 import type { Npc } from '../sim/traffic';
 import type { VehicleState } from '../sim/vehicle';
 import type { Warden } from '../sim/wardens';
-import type { Island, Tree } from '../world/props';
-import type { RoadNetwork } from '../world/roads';
+import type { Tree } from '../world/props';
 import type { Terrain } from '../world/terrain';
 import type { Zone, ZonePothole } from '../world/zone';
 import {
@@ -15,15 +14,14 @@ import {
   wardenModel,
   type WardenModel,
 } from './models';
-import { buildPotholes } from './potholes';
+import { createPotholeView } from './potholes';
 import {
-  buildGround,
-  buildIslands,
-  buildRivers,
-  buildRoads,
   buildTrees,
   buildingMaterials,
+  createRoadLayers,
+  groundTexture,
   type BuildingMaterials,
+  type RoadLayers,
 } from './world';
 
 const HAZE = '#E6CFA8';
@@ -32,11 +30,8 @@ const KEKE_ROOFS = ['#1D3B2C', '#2C2C2C', '#5B2B1F'];
 const DRIVER_SHIRTS = ['#3D6FB6', '#E2E2DC', '#7B3F2B', '#2E7D4F'];
 
 export interface SceneWorld {
-  islands: Island[];
   wardens: Warden[];
   npcs: Npc[];
-  /** Potholes (REAL-5), already kept clear of the stops. */
-  potholes: ZonePothole[];
   /** The ground's height (M4c). */
   terrain: Terrain;
 }
@@ -60,13 +55,20 @@ export interface GameScene {
   /** For adding ride and notebook markers. */
   readonly three: THREE.Scene;
   readonly keke: THREE.Group;
-  /** Map C1: the meshes of one tile come in when it is furnished and go when it is dropped. */
-  addTile(key: string, objects: THREE.Object3D[]): void;
+  /**
+   * Map C1: the meshes of one tile come in when it is furnished and go when it is dropped. Map C2a: its road
+   * layers go into the shared road batches.
+   */
+  addTile(key: string, objects: THREE.Object3D[], roads?: Parameters<RoadLayers['set']>[1]): void;
   removeTile(key: string): void;
   /** The trees of the tiles loaded now. */
   setTrees(trees: Tree[]): void;
+  /** The potholes of the tiles loaded now (REAL-5), already kept clear of the stops. */
+  setPotholes(list: ZonePothole[]): void;
   /** The building materials every tile shares. */
   readonly materials: BuildingMaterials;
+  /** The laterite texture every ground tile shares. */
+  readonly groundTexture: THREE.Texture;
 }
 
 /** Frees a tile's GPU buffers and its own textures; the shared building materials stay. */
@@ -77,8 +79,10 @@ function dispose(objects: THREE.Object3D[], keep: Set<THREE.Material>): void {
       if (!mesh.isMesh) return;
       mesh.geometry.dispose();
       for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-        if (keep.has(m)) continue;
-        (m as THREE.MeshLambertMaterial).map?.dispose();
+        if (keep.has(m) || m.userData.shared) continue;
+        const map = (m as THREE.MeshLambertMaterial).map;
+        if (map && !map.userData.shared) map.dispose();
+        (m.userData.cover as THREE.Texture | undefined)?.dispose();
         m.dispose();
       }
     });
@@ -95,7 +99,6 @@ const angDiff = (from: number, to: number) => {
 export function createScene(
   canvas: HTMLCanvasElement,
   zone: Zone,
-  roads: RoadNetwork,
   world: SceneWorld,
   opts: SceneOptions,
   rand: () => number,
@@ -128,16 +131,16 @@ export function createScene(
   const ground = (x: number, y: number) => terrain.heightAt(x, y);
   /** Pitch for a vehicle at (x, y) facing `h`: nose up going uphill. */
   const pitch = (x: number, y: number, h: number) => Math.atan(terrain.grade(x, y, h));
-  scene.add(...buildGround(zone, rand, terrain));
-  scene.add(...buildRoads(zone, roads, terrain));
+  const groundTex = groundTexture(rand);
+  const roadLayers = createRoadLayers();
+  scene.add(...roadLayers.objects);
   const materials = buildingMaterials(zone.floorH);
   const shared = new Set<THREE.Material>([materials.walls, materials.shops]);
   const tiles = new Map<string, THREE.Object3D[]>();
   const trees = buildTrees([], terrain, opts.trees);
   scene.add(...trees.objects);
-  scene.add(...buildRivers(zone, terrain));
-  scene.add(...buildIslands(world.islands, terrain));
-  scene.add(...buildPotholes(world.potholes, terrain));
+  const potholes = createPotholeView();
+  scene.add(potholes.object);
 
   // The player's keke, with Ayo at the handlebar.
   const keke = new THREE.Group();
@@ -172,9 +175,8 @@ export function createScene(
 
   const stopTex = signalTexture('stop');
   const goTex = signalTexture('go');
-  const wardenModels: WardenModel[] = world.wardens.map((w, i) => {
+  const wardenModels: WardenModel[] = world.wardens.map((_, i) => {
     const m = wardenModel(i, stopTex, goTex);
-    m.group.position.set(w.x, ground(w.x, w.y), -w.y);
     scene.add(m.group);
     return m;
   });
@@ -188,12 +190,15 @@ export function createScene(
     three: scene,
     keke,
     materials,
-    addTile(key, objects) {
+    groundTexture: groundTex,
+    addTile(key, objects, roadTile) {
       api.removeTile(key);
       tiles.set(key, objects);
       if (objects.length) scene.add(...objects);
+      if (roadTile) roadLayers.set(key, roadTile);
     },
     removeTile(key) {
+      roadLayers.remove(key);
       const objects = tiles.get(key);
       if (!objects) return;
       tiles.delete(key);
@@ -202,6 +207,9 @@ export function createScene(
     },
     setTrees(list) {
       trees.setTrees(list);
+    },
+    setPotholes(list) {
+      potholes.set(list, terrain);
     },
     resize() {
       const w = canvas.clientWidth || window.innerWidth;
@@ -236,6 +244,8 @@ export function createScene(
 
       world.wardens.forEach((w, i) => {
         const m = wardenModels[i]!;
+        // Map C2a: the ground under a warden may arrive after the scene is made.
+        m.group.position.set(w.x, ground(w.x, w.y), -w.y);
         m.group.rotation.y = Math.atan2(p.y - w.y, p.x - w.x);
         const target = w.phase === 'stop' ? Math.PI * 0.97 : -1.55 + Math.sin(time * 7) * 0.45;
         m.arm.rotation.x += (target - m.arm.rotation.x) * (w.phase === 'stop' ? 0.2 : 1);

@@ -123,7 +123,7 @@ describe('furnishing a tile', () => {
     // 120 before tiling; kiosks now keep off junction corners (the posts' place) and tree trunks.
     expect(kiosks).toBeGreaterThan(90);
     // Every junction still gets its post, as before tiling (signs.test.ts checks the 90% rule on the whole zone).
-    expect(posts).toBeGreaterThanOrEqual(Math.floor(index.junctions.length * 0.9));
+    expect(posts).toBeGreaterThanOrEqual(Math.floor(realZone().junctions.length * 0.9));
   });
 });
 

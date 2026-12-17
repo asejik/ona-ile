@@ -963,7 +963,46 @@ def place_potholes(out_nodes, roads, roundabouts, junctions):
 
 # Map C1: the game streams the per-area data in square tiles around the keke.
 TILE = 250  # metres: at most a few hundred buildings a tile, so one tile's meshes build in one frame
-TILE_PARTS = ("buildings", "fronts", "worship", "walls", "gates", "trees", "canopies", "stalls")
+TILE_PARTS = ("buildings", "fronts", "worship", "walls", "gates", "trees", "canopies", "stalls", "junctions",
+              "potholes")
+COVER_REACH = 30.0  # metres of land cover kept past a tile's ground, for the tint's blur at its edge
+
+
+def _owned(lo, step, n, c):
+    """Cells i of a grid (origin lo, n cells) whose origin lo + i * step lies in tile column c."""
+    a = max(0, math.ceil((c * TILE - lo) / step))
+    b = min(n, math.ceil(((c + 1) * TILE - lo) / step))
+    return a, b
+
+
+def terrain_patches(t):
+    """Map C2a: each tile owns the ground cells whose south-west corner lies in it, and keeps the heights of
+    their corners plus one more ring (for the normals at its edge): {i, j, w, h} in the whole grid's indices."""
+    cells_x, cells_y = t["cols"] - 1, t["rows"] - 1
+    cols = range(math.floor(t["x0"] / TILE), math.floor((t["x0"] + (cells_x - 1) * t["step"]) / TILE) + 1)
+    rows = range(math.floor(t["y0"] / TILE), math.floor((t["y0"] + (cells_y - 1) * t["step"]) / TILE) + 1)
+    out = {}
+    for c in cols:
+        ia, ib = _owned(t["x0"], t["step"], cells_x, c)
+        for r in rows:
+            ja, jb = _owned(t["y0"], t["step"], cells_y, r)
+            if ia >= ib or ja >= jb:
+                continue
+            i0, i1 = max(0, ia - 1), min(t["cols"] - 1, ib + 1)
+            j0, j1 = max(0, ja - 1), min(t["rows"] - 1, jb + 1)
+            out[(c, r)] = {"i": i0, "j": j0, "w": i1 - i0 + 1,
+                           "h": [t["h"][j * t["cols"] + i] for j in range(j0, j1 + 1) for i in range(i0, i1 + 1)]}
+    return out
+
+
+def cover_patch(cv, x0, y0, x1, y1):
+    """The land-cover cells over the box (x0, y0)-(x1, y1) plus COVER_REACH: {i, j, w, c}."""
+    i0 = max(0, math.floor((x0 - COVER_REACH - cv["x0"]) / cv["step"]))
+    i1 = min(cv["cols"] - 1, math.floor((x1 + COVER_REACH - cv["x0"]) / cv["step"]))
+    j0 = max(0, math.floor((y0 - COVER_REACH - cv["y0"]) / cv["step"]))
+    j1 = min(cv["rows"] - 1, math.floor((y1 + COVER_REACH - cv["y0"]) / cv["step"]))
+    return {"i": i0, "j": j0, "w": i1 - i0 + 1,
+            "c": "".join(cv["c"][j * cv["cols"] + i0:j * cv["cols"] + i1 + 1] for j in range(j0, j1 + 1))}
 
 
 def write_tiles(zone, folder):
@@ -995,9 +1034,24 @@ def write_tiles(zone, folder):
     for name in ("walls", "gates"):
         for w in zone.get(name, []):
             part(key((w[0] + w[2]) / 2, (w[1] + w[3]) / 2), name).append(w)
-    for name in ("trees", "canopies", "stalls"):
+    for name in ("trees", "canopies", "stalls", "potholes"):
         for item in zone.get(name, []):
             part(key(item[0], item[1]), name).append(item)
+    for j in zone.get("junctions", []):
+        part(key(j["x"], j["y"]), "junctions").append(j)
+    # Map C2a: the ground's heights and land cover, a patch per tile (every tile under the ground has one).
+    ground = zone.get("terrain")
+    if ground:
+        for k, patch in terrain_patches(ground).items():
+            part(k, "buildings")
+            tiles[k]["heights"] = patch
+            cv = zone.get("cover")
+            if cv:
+                x0 = ground["x0"] + patch["i"] * ground["step"]
+                y0 = ground["y0"] + patch["j"] * ground["step"]
+                x1 = ground["x0"] + (patch["i"] + patch["w"] - 1) * ground["step"]
+                y1 = ground["y0"] + (patch["j"] + len(patch["h"]) // patch["w"] - 1) * ground["step"]
+                tiles[k]["landCover"] = cover_patch(cv, x0, y0, x1, y1)
 
     os.makedirs(folder, exist_ok=True)
     for old in os.listdir(folder):
@@ -1011,6 +1065,11 @@ def write_tiles(zone, folder):
             f.write(text)
     for name in TILE_PARTS:
         zone[name] = []
+    # The index keeps each grid's shape; the values are in the tiles.
+    if ground:
+        del ground["h"]
+    if zone.get("cover"):
+        del zone["cover"]["c"]
     # The version goes on each tile's URL, so a cached tile from an older build is never mixed with this index.
     zone["tiles"] = {"size": TILE, "v": version.hexdigest()[:12], "keys": [[c, r] for c, r in sorted(tiles)]}
     return len(tiles)
@@ -1384,6 +1443,8 @@ def main(src, dst, overrides_path=None):
         zone["nameCheck"] = name_report
     # .json output is the rebuild's format: an index plus one file per tile (Map C1). .js keeps the
     # prototype's window.ZONE file, whole.
+    relief = max(zone["terrain"]["h"]) if "terrain" in zone else 0
+    pothole_count = len(zone.get("potholes", []))
     tile_count = 0
     if dst.endswith(".json"):
         tile_count = write_tiles(zone, dst[:-len(".json")])
@@ -1401,9 +1462,9 @@ def main(src, dst, overrides_path=None):
           f" shops={sum(1 for f in fronts if f)} walls={len(walls)} gates={len(gates)} ({round(sum(math.hypot(w[2] - w[0], w[3] - w[1]) for w in walls))} m)"
           f" mosques={sum(1 for _, k in worship if k == 0)} churches={sum(1 for _, k in worship if k == 1)}"
           f" canopies={len(canopies)} (cleared {cleared}) stalls={len(stalls)}"
-          + (f" junctions={len(junctions)} potholes={len(zone['potholes'])}"
+          + (f" junctions={len(junctions)} potholes={pothole_count}"
              f" terrain={zone['terrain']['cols']}x{zone['terrain']['rows']}"
-             f" relief={max(zone['terrain']['h'])} m"
+             f" relief={relief} m"
              + (f" cover={zone['cover']['cols']}x{zone['cover']['rows']}" if "cover" in zone else "")
              if junctions is not None else ""))
     if tile_count:

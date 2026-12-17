@@ -13,23 +13,17 @@ test('a crash dents the keke, a breakdown is towed, and Oga Lati repairs it (DMG
   await expect(chip).toHaveAttribute('aria-valuenow', '0');
   await expect(page.locator('#dmgPct')).toHaveText('0%');
 
-  // DMG-1: drive at full speed into a signpost pole: the post of the zone's first junction, as before tiling.
-  // Map C1: posts come with their tiles, so go there first and wait for them.
-  const j0 = await page.evaluate(async () => {
-    const zone = await (await fetch('./zones/zone1-post-office.json')).json();
-    const j = zone.junctions[0] as { x: number; y: number };
-    window.__ona.game!.teleport(j.x - 30, j.y, 0);
-    return { x: j.x, y: j.y };
-  });
-  await expect.poll(() => page.evaluate(() => window.__ona.tiles!.queued), { timeout: 30_000 }).toBe(0);
-  await page.evaluate(({ x, y }) => {
+  // DMG-1: drive at full speed into the signpost pole nearest the start (Map C1: posts come with their tiles,
+  // so it is one of the posts loaded at the start, the same on every run).
+  await page.evaluate(() => {
     const g = window.__ona.game!;
+    const p = window.__ona.player!;
     const post = window.__ona.signs!.reduce((a, b) =>
-      Math.hypot(b.x - x, b.y - y) < Math.hypot(a.x - x, a.y - y) ? b : a,
+      Math.hypot(b.x - p.x, b.y - p.y) < Math.hypot(a.x - p.x, a.y - p.y) ? b : a,
     );
     g.teleport(post.x - 9, post.y, 0);
     window.__ona.player!.v = 14;
-  }, j0);
+  });
   await expect
     .poll(() => page.evaluate(() => window.__ona.game!.damage), { timeout: 20_000 })
     .toBeGreaterThan(5);

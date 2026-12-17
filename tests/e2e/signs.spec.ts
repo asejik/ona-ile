@@ -11,33 +11,28 @@ test('street name plates and signposts stand at the junctions (NAV-2, NAV-3)', a
   // The budget is checked at the real default graphics setting.
   await startGame(page, { graphics: 'auto' });
 
-  // Map C1: posts come with the tiles around the keke. Every junction within 300 m of the start (inside the furnished tiles at any graphics setting) has its post.
-  const near = await page.evaluate(async () => {
-    const zone = await (await fetch('./zones/zone1-post-office.json')).json();
+  // Map C1: posts come with the tiles around the keke. Map C2a: so do the junctions. Every junction within
+  // 300 m of the start (inside the furnished tiles at any graphics setting) has its post.
+  const near = await page.evaluate(() => {
     const p = window.__ona.player!;
     const signs = window.__ona.signs!;
-    type J = { x: number; y: number; rb?: number };
-    const close = (zone.junctions as J[]).filter(
+    const close = window.__ona.junctions!.filter(
       (j) => j.rb === undefined && Math.hypot(j.x - p.x, j.y - p.y) < 300,
     );
     const posted = close.filter((j) => signs.some((s) => Math.hypot(s.x - j.x, s.y - j.y) < 18));
-    return {
-      junctions: close.length,
-      posted: posted.length,
-      signs: signs.length,
-      plates: signs.flatMap((s) => s.plates),
-    };
+    return { junctions: close.length, posted: posted.length };
   });
   expect(near.junctions).toBeGreaterThanOrEqual(8);
   expect(near.posted).toBeGreaterThanOrEqual(Math.floor(near.junctions * 0.9));
 
-  // Drive (teleport) up to a junction where two named roads cross and the post has blades.
-  const view = await page.evaluate(async () => {
-    const zone = await (await fetch('./zones/zone1-post-office.json')).json();
-    type J = { x: number; y: number; rb?: number; plates: string[]; exits: { h: number; to?: string }[] };
-    const j = (zone.junctions as J[]).find(
-      (j) => j.rb === undefined && j.plates.length >= 2 && j.exits.filter((e) => e.to).length >= 2,
-    )!;
+  // Drive (teleport) up to the nearest junction where two named roads cross and the post has blades.
+  const view = await page.evaluate(() => {
+    const p = window.__ona.player!;
+    const j = window.__ona
+      .junctions!.filter(
+        (j) => j.rb === undefined && j.plates.length >= 2 && j.exits.filter((e) => e.to).length >= 2,
+      )
+      .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0]!;
     const e = j.exits.find((x) => x.to)!;
     const a = (e.h * Math.PI) / 180;
     // 18 m out along one road, facing back towards the junction.

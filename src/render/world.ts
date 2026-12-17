@@ -20,7 +20,8 @@ import {
   stallParts,
 } from '../world/landmarks';
 import { fitRect, pitchedRoof, roofKind } from '../world/roofs';
-import type { Zone, ZoneArea, ZoneCover } from '../world/zone';
+import { TileBatch } from './batch';
+import type { CoverPatch, TerrainPatch, Zone, ZoneArea, ZoneCover, ZoneGrid } from '../world/zone';
 
 type Pt = readonly [number, number];
 interface Buffers {
@@ -34,8 +35,6 @@ const UP = new THREE.Vector3(0, 1, 0);
 const ROAD_FIT = 0.01;
 /** Roads this wide or wider (tertiary and up) have open concrete drains along both sides. */
 const GUTTER_ROAD_W = 8;
-/** The ground is cut into square tiles of this many grid cells, so tiles off screen aren't drawn. */
-const GROUND_TILE = 16;
 
 /**
  * Splits road segments where the ground bends under them, so the road follows the hills without cutting
@@ -80,11 +79,21 @@ function meshFrom(t: Buffers, material: THREE.Material, upNormals = false): THRE
  * Greens the ground under grass, bush and trees and lightens bare earth (B2c): a small texture of tints over
  * the land-cover grid, sampled at each fragment's world position and multiplied into the ground colour.
  */
-function tintByCover(material: THREE.MeshLambertMaterial, cover: ZoneCover): void {
+function tintByCover(material: THREE.MeshLambertMaterial, grid: ZoneGrid, patch: CoverPatch): void {
+  // The patch as a small grid of its own; it reaches past the tile's ground, so the blur at the edge matches.
+  const cover: ZoneCover = {
+    ...grid,
+    x0: grid.x0 + patch.i * grid.step,
+    y0: grid.y0 + patch.j * grid.step,
+    cols: patch.w,
+    rows: patch.c.length / patch.w,
+    c: patch.c,
+  };
   const tex = new THREE.DataTexture(coverTintBytes(cover), cover.cols, cover.rows);
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
+  material.userData.cover = tex;
   // u, v across the grid: cell centres land on texel centres, first row south at v = 0.
   const box = new THREE.Vector4(
     cover.x0,
@@ -113,8 +122,8 @@ function tintByCover(material: THREE.MeshLambertMaterial, cover: ZoneCover): voi
   };
 }
 
-/** Red laterite earth with dusty grass patches, as a repeating canvas texture, over the zone's hills. */
-export function buildGround(zone: Zone, rand: () => number, terrain: Terrain): THREE.Object3D[] {
+/** Red laterite earth with dusty grass patches: one repeating canvas texture, shared by every ground tile. */
+export function groundTexture(rand: () => number): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = 256;
   const g = c.getContext('2d')!;
@@ -131,77 +140,229 @@ export function buildGround(zone: Zone, rand: () => number, terrain: Terrain): T
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  const [x0, y0, x1, y1] = zone.bounds;
-  const w = x1 - x0 + 500;
-  const h = y1 - y0 + 500;
   tex.anisotropy = 4;
-  const grid = terrain.grid;
-  if (grid) {
-    // The height grid as tiles of GROUND_TILE cells, each cell split along the same diagonal
-    // Terrain.heightAt uses. Tiles off screen are skipped by the renderer.
-    const material = new THREE.MeshLambertMaterial({ map: tex });
-    if (zone.cover) tintByCover(material, zone.cover);
-    const H = (i: number, j: number) =>
-      grid.h[Math.min(grid.rows - 1, Math.max(0, j)) * grid.cols + Math.min(grid.cols - 1, Math.max(0, i))]!;
-    const tiles: THREE.Object3D[] = [];
-    for (let tj = 0; tj < grid.rows - 1; tj += GROUND_TILE) {
-      for (let ti = 0; ti < grid.cols - 1; ti += GROUND_TILE) {
-        const i1 = Math.min(grid.cols - 1, ti + GROUND_TILE);
-        const j1 = Math.min(grid.rows - 1, tj + GROUND_TILE);
-        const w0 = i1 - ti + 1;
-        const pos: number[] = [];
-        const nor: number[] = [];
-        const uv: number[] = [];
-        const idx: number[] = [];
-        for (let j = tj; j <= j1; j++) {
-          for (let i = ti; i <= i1; i++) {
-            const x = grid.x0 + i * grid.step;
-            const y = grid.y0 + j * grid.step;
-            pos.push(x, H(i, j), -y);
-            // Normals from the whole grid, so tiles meet without a lighting seam. Three.js z is -y.
-            const dx = (H(i + 1, j) - H(i - 1, j)) / (2 * grid.step);
-            const dy = (H(i, j + 1) - H(i, j - 1)) / (2 * grid.step);
-            const l = Math.hypot(dx, dy, 1);
-            nor.push(-dx / l, 1 / l, dy / l);
-            uv.push(x / 34, y / 34);
-          }
-        }
-        for (let j = 0; j < j1 - tj; j++) {
-          for (let i = 0; i < i1 - ti; i++) {
-            const a = j * w0 + i;
-            const b = a + 1;
-            const c2 = a + w0;
-            const d = c2 + 1;
-            // Counter-clockwise seen from above (world y north is Three.js -z).
-            idx.push(a, b, d, a, d, c2);
-          }
-        }
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-        geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-        geo.setIndex(idx);
-        geo.computeBoundingSphere();
-        const tile = new THREE.Mesh(geo, material);
-        tile.receiveShadow = true;
-        tiles.push(tile);
-      }
-    }
-    return tiles;
-  }
-  tex.repeat.set(w / 34, h / 34);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshLambertMaterial({ map: tex }));
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set((x0 + x1) / 2, 0, -(y0 + y1) / 2);
-  ground.receiveShadow = true;
-  return [ground];
+  // Shared: a tile's mesh is disposed without it.
+  tex.userData.shared = true;
+  return tex;
 }
 
 /**
- * Road ribbons in layers: dusty shoulders, open concrete gutters along main roads, minor and major asphalt,
- * white centre dashes on major roads.
+ * Map C2a: the ground of tile (col, row): the height-grid cells it owns (those whose south-west corner lies
+ * in it), each split along the diagonal Terrain.heightAt uses, tinted by the tile's land cover. Heights and
+ * normals come from the tile's own patch, which holds one ring more, so tiles meet without a seam.
  */
-export function buildRoads(zone: Zone, roads: RoadNetwork, terrain: Terrain): THREE.Mesh[] {
+export function buildGroundTile(
+  grid: ZoneGrid | null,
+  heights: TerrainPatch | undefined,
+  cover: { grid: ZoneGrid; patch: CoverPatch } | null,
+  tex: THREE.Texture,
+  col: number,
+  row: number,
+  size: number,
+): THREE.Mesh | null {
+  const material = new THREE.MeshLambertMaterial({ map: tex });
+  if (!grid || !heights) {
+    // A flat zone: one square at height 0.
+    const [x0, y0, x1, y1] = [col * size, row * size, (col + 1) * size, (row + 1) * size];
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute([x0, 0, -y0, x1, 0, -y0, x1, 0, -y1, x0, 0, -y1], 3),
+    );
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+    geo.setAttribute(
+      'uv',
+      new THREE.Float32BufferAttribute(
+        [x0, y0, x1, y0, x1, y1, x0, y1].map((v) => v / 34),
+        2,
+      ),
+    );
+    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    geo.computeBoundingSphere();
+    const plane = new THREE.Mesh(geo, material);
+    plane.receiveShadow = true;
+    return plane;
+  }
+  const cells = (lo: number, n: number, c: number) => [
+    Math.max(0, Math.ceil((c * size - lo) / grid.step)),
+    Math.min(n - 1, Math.ceil(((c + 1) * size - lo) / grid.step)),
+  ];
+  const [ia, ib] = cells(grid.x0, grid.cols, col) as [number, number];
+  const [ja, jb] = cells(grid.y0, grid.rows, row) as [number, number];
+  if (ia >= ib || ja >= jb) return null;
+  if (cover) tintByCover(material, cover.grid, cover.patch);
+  const ph = heights.h.length / heights.w;
+  const H = (i: number, j: number) => {
+    const pi = Math.min(heights.w - 1, Math.max(0, i - heights.i));
+    const pj = Math.min(ph - 1, Math.max(0, j - heights.j));
+    return heights.h[pj * heights.w + pi]!;
+  };
+  const w0 = ib - ia + 1;
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  for (let j = ja; j <= jb; j++) {
+    for (let i = ia; i <= ib; i++) {
+      const x = grid.x0 + i * grid.step;
+      const y = grid.y0 + j * grid.step;
+      pos.push(x, H(i, j), -y);
+      // Normals across the tile's edge too, so tiles meet without a lighting seam. Three.js z is -y.
+      const dx = (H(i + 1, j) - H(i - 1, j)) / (2 * grid.step);
+      const dy = (H(i, j + 1) - H(i, j - 1)) / (2 * grid.step);
+      const l = Math.hypot(dx, dy, 1);
+      nor.push(-dx / l, 1 / l, dy / l);
+      uv.push(x / 34, y / 34);
+    }
+  }
+  for (let j = 0; j < jb - ja; j++) {
+    for (let i = 0; i < ib - ia; i++) {
+      const a = j * w0 + i;
+      const b = a + 1;
+      const c2 = a + w0;
+      const d = c2 + 1;
+      // Counter-clockwise seen from above (world y north is Three.js -z).
+      idx.push(a, b, d, a, d, c2);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeBoundingSphere();
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.name = 'ground';
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** Road layers, bottom to top, each with how far its polygons are pulled towards the camera. */
+const ROAD_LAYERS = [
+  ['sh', -1],
+  ['gc', -1.33],
+  ['gd', -1.66],
+  ['mn', -2],
+  ['mj', -3],
+  ['da', -4],
+] as const;
+type RoadLayer = (typeof ROAD_LAYERS)[number][0];
+
+/** Map C2a: the six road layers, each one batch over every tile (so one draw call a layer). */
+export interface RoadLayers {
+  objects: THREE.Object3D[];
+  set(key: string, tile: Record<RoadLayer, Buffers>): void;
+  remove(key: string): void;
+}
+
+export function createRoadLayers(): RoadLayers {
+  const batches = ROAD_LAYERS.map(
+    ([k, off]) =>
+      [
+        k,
+        new TileBatch(
+          new THREE.MeshLambertMaterial({
+            vertexColors: true,
+            side: THREE.DoubleSide,
+            polygonOffset: true,
+            polygonOffsetFactor: off,
+            polygonOffsetUnits: off,
+          }),
+          1 << 15,
+          `roads-${k}`,
+        ),
+      ] as const,
+  );
+  return {
+    objects: batches.map(([, b]) => b.mesh),
+    set(key, tile) {
+      for (const [k, b] of batches) b.set(key, geometryFrom(tile[k]));
+    },
+    remove(key) {
+      for (const [, b] of batches) b.remove(key);
+    },
+  };
+}
+
+function geometryFrom(t: Buffers): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(t.p, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(t.c, 3));
+  const n = new Float32Array(t.p.length);
+  for (let i = 1; i < n.length; i += 3) n[i] = 1;
+  g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
+  return g;
+}
+
+/** A polyline with a point added wherever it crosses a tile edge, so each piece lies in one tile. */
+export function splitAtTiles(pts: readonly Pt[], size: number): Pt[] {
+  const out: Pt[] = [pts[0]!];
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1]!;
+    const [bx, by] = pts[i]!;
+    const ts: number[] = [];
+    for (const [a, b] of [
+      [ax, bx],
+      [ay, by],
+    ] as const) {
+      if (a === b) continue;
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      for (let e = Math.floor(lo / size) + 1; e * size < hi; e++) ts.push((e * size - a) / (b - a));
+    }
+    ts.sort((p, q) => p - q);
+    for (const t of ts) if (t > 1e-9 && t < 1 - 1e-9) out.push([ax + (bx - ax) * t, ay + (by - ay) * t]);
+    out.push([bx, by]);
+  }
+  return out;
+}
+
+/** Which roads have a piece in each tile, and which road nodes lie in it: worked out once, from the graph. */
+export function roadsByTile(
+  zone: Zone,
+  size: number,
+): { roads: Map<string, number[]>; nodes: Map<string, number[]> } {
+  const roads = new Map<string, number[]>();
+  const nodes = new Map<string, number[]>();
+  const add = <T>(m: Map<string, T[]>, k: string, v: T) => {
+    const list = m.get(k);
+    if (!list) m.set(k, [v]);
+    else if (list[list.length - 1] !== v) list.push(v);
+  };
+  zone.roads.forEach((r, ri) => {
+    const pts = splitAtTiles(
+      r.p.map((i) => zone.nodes[i]!),
+      size,
+    );
+    const seen = new Set<string>();
+    for (let i = 1; i < pts.length; i++) {
+      const k = `${Math.floor((pts[i - 1]![0] + pts[i]![0]) / 2 / size)},${Math.floor((pts[i - 1]![1] + pts[i]![1]) / 2 / size)}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        add(roads, k, ri);
+      }
+    }
+  });
+  zone.nodes.forEach(([x, y], i) => add(nodes, `${Math.floor(x / size)},${Math.floor(y / size)}`, i));
+  return { roads, nodes };
+}
+
+/**
+ * Map C2a: the road ribbons of tile (col, row), in layers: dusty shoulders, open concrete gutters along main
+ * roads, minor and major asphalt, white centre dashes on major roads. Each road is laid out whole (so the
+ * corners and dashes match the tiles next door), cut where it crosses a tile edge, and only the pieces in this
+ * tile are kept. Junction discs belong to the tile of their node.
+ */
+export function buildRoadTile(
+  zone: Zone,
+  roads: RoadNetwork,
+  terrain: Terrain,
+  tileCol: number,
+  tileRow: number,
+  size: number,
+  roadIds: readonly number[],
+  nodeIds: readonly number[],
+): Record<RoadLayer, Buffers> {
   const layers = {
     sh: { p: [], c: [] },
     mn: { p: [], c: [] },
@@ -209,7 +370,7 @@ export function buildRoads(zone: Zone, roads: RoadNetwork, terrain: Terrain): TH
     da: { p: [], c: [] },
     gc: { p: [], c: [] },
     gd: { p: [], c: [] },
-  } as Record<'sh' | 'mn' | 'mj' | 'da' | 'gc' | 'gd', Buffers>;
+  } as Record<RoadLayer, Buffers>;
   const cMaj = col('#4B4845');
   const cMin = col('#6A625A');
   const cSh = col('#A87D58');
@@ -222,8 +383,10 @@ export function buildRoads(zone: Zone, roads: RoadNetwork, terrain: Terrain): TH
     t.p.push(a[0], y + g(a), -a[1], b[0], y + g(b), -b[1], d[0], y + g(d), -d[1]);
     for (let k = 0; k < 3; k++) t.c.push(c.r, c.g, c.b);
   };
+  const inTile = (a: Pt, b: Pt) =>
+    Math.floor((a[0] + b[0]) / 2 / size) === tileCol && Math.floor((a[1] + b[1]) / 2 / size) === tileRow;
   /** A band from offset `lo` to `hw` across the centre line (left is positive); centred by default. */
-  const ribbon = (t: Buffers, pts: Pt[], hw: number, y: number, c: THREE.Color, lo = -hw) => {
+  const ribbon = (t: Buffers, pts: Pt[], own: boolean[], hw: number, y: number, c: THREE.Color, lo = -hw) => {
     const n = pts.length;
     const L: Pt[] = [];
     const R: Pt[] = [];
@@ -256,6 +419,7 @@ export function buildRoads(zone: Zone, roads: RoadNetwork, terrain: Terrain): TH
       R.push([p[0] + nx * lo * m, p[1] + ny * lo * m]);
     }
     for (let i = 0; i < n - 1; i++) {
+      if (!own[i]) continue;
       tri(t, c, L[i]!, R[i]!, R[i + 1]!, y);
       tri(t, c, L[i]!, R[i + 1]!, L[i + 1]!, y);
     }
@@ -274,7 +438,7 @@ export function buildRoads(zone: Zone, roads: RoadNetwork, terrain: Terrain): TH
       );
     }
   };
-  const dashes = (t: Buffers, pts: Pt[], y: number) => {
+  const dashes = (t: Buffers, pts: Pt[], own: boolean[], y: number) => {
     let acc = 0;
     for (let i = 0; i < pts.length - 1; i++) {
       const [ax, ay] = pts[i]!;
@@ -283,70 +447,62 @@ export function buildRoads(zone: Zone, roads: RoadNetwork, terrain: Terrain): TH
       const dy = by - ay;
       const len = Math.hypot(dx, dy);
       if (len < 0.2) continue;
-      const ux = dx / len;
-      const uy = dy / len;
-      const nx = -uy * 0.12;
-      const ny = ux * 0.12;
-      for (let s = (7 - (acc % 7)) % 7; s + 3 <= len; s += 7) {
-        const a: Pt = [ax + ux * s + nx, ay + uy * s + ny];
-        const b: Pt = [ax + ux * s - nx, ay + uy * s - ny];
-        const c2: Pt = [ax + ux * (s + 3) - nx, ay + uy * (s + 3) - ny];
-        const d: Pt = [ax + ux * (s + 3) + nx, ay + uy * (s + 3) + ny];
-        tri(t, cDa, a, b, c2, y);
-        tri(t, cDa, a, c2, d, y);
+      if (own[i]) {
+        const ux = dx / len;
+        const uy = dy / len;
+        const nx = -uy * 0.12;
+        const ny = ux * 0.12;
+        for (let s = (7 - (acc % 7)) % 7; s + 3 <= len; s += 7) {
+          const a: Pt = [ax + ux * s + nx, ay + uy * s + ny];
+          const b: Pt = [ax + ux * s - nx, ay + uy * s - ny];
+          const c2: Pt = [ax + ux * (s + 3) - nx, ay + uy * (s + 3) - ny];
+          const d: Pt = [ax + ux * (s + 3) + nx, ay + uy * (s + 3) + ny];
+          tri(t, cDa, a, b, c2, y);
+          tri(t, cDa, a, c2, d, y);
+        }
       }
       acc += len;
     }
   };
-  for (const r of zone.roads) {
-    const pts = followGround(
+  for (const ri of roadIds) {
+    const r = zone.roads[ri]!;
+    // Pieces in this tile follow the ground; the rest only shape the corners at its edge.
+    const cut = splitAtTiles(
       r.p.map((i) => zone.nodes[i]!),
-      terrain,
+      size,
     );
+    const pts: Pt[] = [cut[0]!];
+    const own: boolean[] = [];
+    for (let i = 1; i < cut.length; i++) {
+      const mine = inTile(cut[i - 1]!, cut[i]!);
+      const piece = mine ? followGround([cut[i - 1]!, cut[i]!], terrain) : [cut[i - 1]!, cut[i]!];
+      for (let k = 1; k < piece.length; k++) {
+        pts.push(piece[k]!);
+        own.push(mine);
+      }
+    }
     const hw = r.w / 2;
     const major = r.w >= 10;
-    ribbon(layers.sh, pts, hw + 1.3, 0.012, cSh);
-    ribbon(major ? layers.mj : layers.mn, pts, hw, major ? 0.036 : 0.03, major ? cMaj : cMin);
-    if (major && !r.rb) dashes(layers.da, pts, 0.05);
+    ribbon(layers.sh, pts, own, hw + 1.3, 0.012, cSh);
+    ribbon(major ? layers.mj : layers.mn, pts, own, hw, major ? 0.036 : 0.03, major ? cMaj : cMin);
+    if (major && !r.rb) dashes(layers.da, pts, own, 0.05);
     // Open concrete drains line both sides of the main roads; side roads' asphalt covers them at junctions.
     if (r.w >= GUTTER_ROAD_W && !r.rb) {
       for (const s of [1, -1]) {
-        ribbon(layers.gc, pts, s * (hw + 1.0), 0.02, cGutter, s * (hw + 0.05));
-        ribbon(layers.gd, pts, s * (hw + 0.8), 0.024, cDrain, s * (hw + 0.25));
+        ribbon(layers.gc, pts, own, s * (hw + 1.0), 0.02, cGutter, s * (hw + 0.05));
+        ribbon(layers.gd, pts, own, s * (hw + 0.8), 0.024, cDrain, s * (hw + 0.25));
       }
     }
   }
-  zone.nodes.forEach(([x, y], i) => {
+  for (const i of nodeIds) {
+    const [x, y] = zone.nodes[i]!;
     const w = roads.nodeWidth[i]!;
-    if (w <= 0 || roads.adjacency[i]!.length === 2) return;
+    if (w <= 0 || roads.adjacency[i]!.length === 2) continue;
     const major = w >= 10;
     disc(layers.sh, x, y, w / 2 + 1.3, 0.012, cSh);
     disc(major ? layers.mj : layers.mn, x, y, w / 2, major ? 0.036 : 0.03, major ? cMaj : cMin);
-  });
-  return (
-    [
-      ['sh', -1],
-      ['gc', -1.33],
-      ['gd', -1.66],
-      ['mn', -2],
-      ['mj', -3],
-      ['da', -4],
-    ] as const
-  ).map(([k, off]) => {
-    const m = meshFrom(
-      layers[k],
-      new THREE.MeshLambertMaterial({
-        vertexColors: true,
-        side: THREE.DoubleSide,
-        polygonOffset: true,
-        polygonOffsetFactor: off,
-        polygonOffsetUnits: off,
-      }),
-      true,
-    );
-    m.receiveShadow = true;
-    return m;
-  });
+  }
+  return layers;
 }
 
 /** Wall paint seen around Ilorin, with how often each turns up: cream and off-white are the most common. */
@@ -1002,16 +1158,29 @@ export function buildTrees(trees: Tree[], terrain: Terrain, max: number): TreeVi
   return view;
 }
 
-/** Rivers and streams (OpenStreetMap waterways) as ribbons lying on the ground, under the roads. */
-export function buildRivers(zone: Zone, terrain: Terrain): THREE.Object3D[] {
+let riverMat: THREE.MeshLambertMaterial | null = null;
+
+/**
+ * Rivers and streams (OpenStreetMap waterways) as ribbons lying on the ground, under the roads: Map C2a, the
+ * pieces in tile (col, row). Each river is cut into short pieces (and at tile edges) the same way in every tile.
+ */
+export function buildRiverTile(
+  rivers: Zone['rivers'],
+  terrain: Terrain,
+  tileCol: number,
+  tileRow: number,
+  size: number,
+): THREE.Mesh | null {
   const pos: number[] = [];
-  for (const river of zone.rivers) {
+  const [x0, y0, x1, y1] = [tileCol * size, tileRow * size, (tileCol + 1) * size, (tileRow + 1) * size];
+  for (const river of rivers) {
+    if (!river.p.some(([x, y]) => x > x0 - size && x < x1 + size && y > y0 - size && y < y1 + size)) continue;
     const hw = river.w / 2;
     // Cut into short pieces so the ribbon follows the ground.
     const pts: Pt[] = [];
-    river.p.forEach(([x, y], i) => {
+    splitAtTiles(river.p, size).forEach(([x, y], i, all) => {
       if (i === 0) return void pts.push([x, y]);
-      const [px, py] = river.p[i - 1]!;
+      const [px, py] = all[i - 1]!;
       const n = Math.max(1, Math.ceil(Math.hypot(x - px, y - py) / 5));
       for (let k = 1; k <= n; k++) pts.push([px + ((x - px) * k) / n, py + ((y - py) * k) / n]);
     });
@@ -1019,6 +1188,9 @@ export function buildRivers(zone: Zone, terrain: Terrain): THREE.Object3D[] {
     for (let i = 1; i < pts.length; i++) {
       const [ax, ay] = pts[i - 1]!;
       const [bx, by] = pts[i]!;
+      const mx = (ax + bx) / 2;
+      const my = (ay + by) / 2;
+      if (mx < x0 || mx >= x1 || my < y0 || my >= y1) continue;
       const l = Math.hypot(bx - ax, by - ay) || 1;
       const ox = (-(by - ay) / l) * hw;
       const oy = ((bx - ax) / l) * hw;
@@ -1026,14 +1198,13 @@ export function buildRivers(zone: Zone, terrain: Terrain): THREE.Object3D[] {
       pos.push(...v(ax + ox, ay + oy), ...v(bx - ox, by - oy), ...v(bx + ox, by + oy));
     }
   }
-  if (!pos.length) return [];
+  if (!pos.length) return null;
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   const n = new Float32Array(pos.length);
   for (let i = 1; i < n.length; i += 3) n[i] = 1;
   geo.setAttribute('normal', new THREE.BufferAttribute(n, 3));
-  const mesh = new THREE.Mesh(
-    geo,
+  riverMat ??= sharedMaterial(
     new THREE.MeshLambertMaterial({
       color: '#4A7C8C',
       side: THREE.DoubleSide,
@@ -1042,15 +1213,28 @@ export function buildRivers(zone: Zone, terrain: Terrain): THREE.Object3D[] {
       polygonOffsetUnits: -0.5,
     }),
   );
+  const mesh = new THREE.Mesh(geo, riverMat);
   mesh.name = 'rivers';
   mesh.receiveShadow = true;
-  return [mesh];
+  return mesh;
 }
+
+/** A material every tile uses: a tile's meshes are disposed without it. */
+function sharedMaterial<M extends THREE.Material>(m: M): M {
+  m.userData.shared = true;
+  return m;
+}
+
+let islandMats: { kerb: THREE.MeshLambertMaterial; grass: THREE.MeshLambertMaterial } | null = null;
 
 /** Grass islands with a pale kerb in the middle of each roundabout. */
 export function buildIslands(islands: Island[], terrain: Terrain): THREE.Object3D[] {
-  const kerbMat = new THREE.MeshLambertMaterial({ color: '#DCD6C8' });
-  const grassMat = new THREE.MeshLambertMaterial({ color: '#6F8F3A' });
+  islandMats ??= {
+    kerb: sharedMaterial(new THREE.MeshLambertMaterial({ color: '#DCD6C8' })),
+    grass: sharedMaterial(new THREE.MeshLambertMaterial({ color: '#6F8F3A' })),
+  };
+  const kerbMat = islandMats.kerb;
+  const grassMat = islandMats.grass;
   return islands.flatMap((r) => {
     // Tilted to the ground's slope, and reaching down into it so no edge floats.
     const kerbG = new THREE.CylinderGeometry(r.island + 0.35, r.island + 0.35, 1.8, 28).translate(0, -0.6, 0);
