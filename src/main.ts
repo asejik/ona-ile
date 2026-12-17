@@ -30,14 +30,21 @@ import { Obstacles, areaPolygons, type CollisionResult } from './world/collision
 import { furnishTile, type Furnished } from './world/furnish';
 import { roundaboutIslands, seededRandom, type Tree } from './world/props';
 import { RoadNetwork } from './world/roads';
-import { TileStreamer } from './world/tiles';
+import { TileStreamer, tileKey } from './world/tiles';
 import { buildSpots } from './world/spots';
 import { Terrain } from './world/terrain';
 import { placeWorkshop, WORKSHOP_NAME } from './world/workshop';
 import { placeChallenges } from './world/challenges';
 import { startPose } from './world/start';
 import { loadZone, parseArea, tileUrl } from './world/zone';
-import { buildBuildings } from './render/world';
+import {
+  buildBuildings,
+  buildGroundTile,
+  buildIslands,
+  buildRiverTile,
+  buildRoadTile,
+  roadsByTile,
+} from './render/world';
 import { buildSignPosts } from './render/signs';
 
 const ZONE_URL = `${import.meta.env.BASE_URL}zones/zone1-post-office.json`;
@@ -53,6 +60,8 @@ interface DebugHandle {
   traffic?: number;
   /** Street name plates and signposts of the tiles furnished now (NAV-2, NAV-3), for tests. */
   signs?: { x: number; y: number; plates: string[]; blades: string[] }[];
+  /** Map C2a: junctions of the furnished tiles (plates and signpost data), for tests. */
+  junctions?: { x: number; y: number; rb?: number; plates: string[]; exits: { h: number; to?: string }[] }[];
   /** Map C1: tiles with data, furnished, and waiting for their meshes. */
   tiles?: { loaded: number; furnished: number; queued: number };
   wardens?: { name: string; phase: 'go' | 'stop' }[];
@@ -122,11 +131,15 @@ async function boot(): Promise<void> {
   // The warden signs and the ₦ coin are drawn with the display font, so make sure it has loaded.
   await document.fonts.load('800 34px "Baloo 2"').catch(() => undefined);
   const roads = new RoadNetwork(zone);
-  const terrain = new Terrain(zone.terrain);
   const rand = seededRandom(WORLD_SEED);
   const islands = roundaboutIslands(zone);
   if (!zone.tiles) throw new Error('Zone file has no tiles');
   const tiles = zone.tiles;
+  // Map C2a: the ground's heights, land cover, junctions and potholes come with the tiles too.
+  const terrain = new Terrain(zone.terrain ?? zone.terrainGrid, tiles.size);
+  const roadTiles = roadsByTile(zone, tiles.size);
+  let potholesRef: Potholes | null = null;
+  let potholesChanged = false;
   // Map C1: footprints, walls and landmarks of the tiles with data (and the roundabout islands) ...
   const solid = new Obstacles(zone);
   // ... and the kiosks and sign poles of the furnished tiles, kept apart so props never depend on each other.
@@ -150,12 +163,21 @@ async function boot(): Promise<void> {
       if (!res.ok) throw new Error(`Couldn't load map tile ${c},${r} (HTTP ${res.status})`);
       return parseArea(await res.json());
     },
-    loaded: (k, area) => {
+    loaded: (k, area, c, r) => {
       solid.addGroup(k, areaPolygons(area));
+      if (area.heights) terrain.addPatch(c, r, area.heights);
+      potholesRef?.add(k, area.potholes);
+      potholesChanged = true;
       minimapRef?.addArea(area);
       fullMapRef?.changed();
     },
-    unloaded: (k) => solid.removeGroup(k),
+    unloaded: (k) => {
+      solid.removeGroup(k);
+      const [c, r] = k.split(',').map(Number) as [number, number];
+      terrain.removePatch(c, r);
+      potholesRef?.remove(k);
+      potholesChanged = true;
+    },
     furnish: (k, area, c, r) => {
       const f = furnishTile(
         { zone, roads, islands, solid, size: tiles.size, area: (cc, rr) => streamer.area(cc, rr) },
@@ -195,10 +217,54 @@ async function boot(): Promise<void> {
     meshQueue.delete(k);
     const f = furnished.get(k);
     if (!f || !sceneRef) return;
-    sceneRef.addTile(k, [
-      ...buildBuildings(f.area, zone.floorH, f.kiosks, terrain, sceneRef.materials, Infinity),
-      ...buildSignPosts(f.posts, terrain),
-    ]);
+    const [c, r] = k.split(',').map(Number) as [number, number];
+    const s = tiles.size;
+    const inTile = (x: number, y: number) => Math.floor(x / s) === c && Math.floor(y / s) === r;
+    const cover =
+      zone.coverGrid && f.area.landCover ? { grid: zone.coverGrid, patch: f.area.landCover } : null;
+    const ground = buildGroundTile(zone.terrainGrid, f.area.heights, cover, sceneRef.groundTexture, c, r, s);
+    const rivers = buildRiverTile(zone.rivers, terrain, c, r, s);
+    const roadLayers = buildRoadTile(
+      zone,
+      roads,
+      terrain,
+      c,
+      r,
+      s,
+      roadTiles.roads.get(k) ?? [],
+      roadTiles.nodes.get(k) ?? [],
+    );
+    sceneRef.addTile(
+      k,
+      [
+        ...(ground ? [ground] : []),
+        ...(rivers ? [rivers] : []),
+        ...buildIslands(
+          islands.filter((i) => inTile(i.x, i.y)),
+          terrain,
+        ),
+        ...buildBuildings(f.area, zone.floorH, f.kiosks, terrain, sceneRef.materials, Infinity),
+        ...buildSignPosts(f.posts, terrain),
+      ],
+      roadLayers,
+    );
+  };
+  /**
+   * Map C2a: the ground is in tiles too, so the world waits until the keke's tile and the 8 around it are
+   * furnished, and builds any of them still waiting right away (after a teleport or the tow, say).
+   */
+  const groundReady = (): boolean => {
+    const s = tiles.size;
+    const c = Math.floor(player.x / s);
+    const r = Math.floor(player.y / s);
+    for (let dc = -1; dc <= 1; dc++) {
+      for (let dr = -1; dr <= 1; dr++) {
+        if (!streamer.ready((c + dc + 0.5) * s, (r + dr + 0.5) * s)) return false;
+        const k = tileKey(c + dc, r + dr);
+        if (meshQueue.has(k)) buildTile(k);
+      }
+    }
+    return true;
   };
   const furnishedTrees = (): Tree[] => [...furnished.values()].flatMap((f) => f.trees);
   const signPosts = () => [...furnished.values()].flatMap((f) => f.posts);
@@ -217,14 +283,19 @@ async function boot(): Promise<void> {
     (x, y) => collide(x, y, 1.2).hit,
   );
   // REAL-5: kept clear of every stop, so nobody waits (or finishes a challenge) beside a hole.
-  const potholes = new Potholes(zone.potholes, [
-    ...spots.map((s) => ({ x: s.stopX, y: s.stopY })),
-    ...(workshop ? [{ x: workshop.stopX, y: workshop.stopY }] : []),
-    ...challenges.flatMap((c) => [
-      { x: c.start.stopX, y: c.start.stopY },
-      { x: c.finish.stopX, y: c.finish.stopY },
-    ]),
-  ]);
+  const potholes = new Potholes(
+    [],
+    [
+      ...spots.map((s) => ({ x: s.stopX, y: s.stopY })),
+      ...(workshop ? [{ x: workshop.stopX, y: workshop.stopY }] : []),
+      ...challenges.flatMap((c) => [
+        { x: c.start.stopX, y: c.start.stopY },
+        { x: c.finish.stopX, y: c.finish.stopY },
+      ]),
+    ],
+  );
+  for (const [k, area] of streamer.loadedAreas()) potholes.add(k, area.potholes);
+  potholesRef = potholes;
 
   const start = startPose(zone, roads);
   const player = createVehicle(start.x, start.y, start.h);
@@ -243,8 +314,7 @@ async function boot(): Promise<void> {
   const scene = createScene(
     $<HTMLCanvasElement>('gl'),
     zone,
-    roads,
-    { islands, wardens, npcs, potholes: potholes.list, terrain },
+    { wardens, npcs, terrain },
     { detail: quality, trees: quality.trees, reducedMotion },
     rand,
   );
@@ -302,6 +372,8 @@ async function boot(): Promise<void> {
   for (const k of [...meshQueue]) buildTile(k);
   scene.setTrees(furnishedTrees());
   treesChanged = false;
+  scene.setPotholes(potholes.list);
+  potholesChanged = false;
   window.addEventListener('resize', () => scene.resize());
   const markers = createMarkers(scene.three, scene.keke, terrain);
   const flashEl = $('flash');
@@ -503,8 +575,12 @@ async function boot(): Promise<void> {
       treesChanged = false;
       scene.setTrees(furnishedTrees());
     }
+    if (potholesChanged) {
+      potholesChanged = false;
+      scene.setPotholes(potholes.list);
+    }
     // Until the ground under the keke has loaded, the world waits (after a teleport, or a very slow network).
-    if (!paused() && streamer.ready(player.x, player.y)) {
+    if (!paused() && groundReady()) {
       const step = stepVehicle(player, ride.held ? stalled : input, dt, env, ride.wear);
       if (step.impact > 2.2 && time - lastBump > 0.45) {
         lastBump = time;
@@ -571,6 +647,12 @@ async function boot(): Promise<void> {
     configurable: true,
     get: () => ({ loaded: streamer.loadedCount, furnished: streamer.furnishedCount, queued: meshQueue.size }),
   });
+  // Map C2a: the potholes of the tiles with data, and the junctions of the furnished tiles, for tests.
+  Object.defineProperty(window.__ona, 'potholes', { configurable: true, get: () => potholes.list });
+  Object.defineProperty(window.__ona, 'junctions', {
+    configurable: true,
+    get: () => [...furnished.values()].flatMap((f) => f.area.junctions),
+  });
   // The posts of the tiles furnished now (Object.assign would copy a getter's value once).
   Object.defineProperty(window.__ona, 'signs', {
     configurable: true,
@@ -588,7 +670,6 @@ async function boot(): Promise<void> {
     road: '',
     stats: scene.stats,
     traffic: npcs.length,
-    potholes: potholes.list,
     groundAt: (x: number, y: number) => terrain.heightAt(x, y),
     game: {
       get money() {

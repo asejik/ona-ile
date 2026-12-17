@@ -66,12 +66,12 @@ function widestGapAngles(j: ZoneJunction): number[] {
 }
 
 /**
- * Places a post for every junction that `only` accepts (a tile takes the junctions inside it). `blocked` says
+ * Places a post for every junction that `only` accepts (a tile passes its own junctions, Map C2a). `blocked` says
  * whether a spot is inside a building or by a tree; kiosks keep clear of junction corners (props.ts).
  * Roundabouts carry their posts on the island, either side of the warden in the middle.
  */
 export function placeSignPosts(
-  zone: Zone,
+  zone: Pick<Zone, 'roundabouts' | 'junctions'>,
   roads: RoadNetwork,
   islands: Island[],
   blocked: (x: number, y: number) => boolean,

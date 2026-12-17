@@ -7,7 +7,7 @@ import type { Obstacles } from './collision';
 import { circlePolygon, placeKiosks, realTrees, type Island, type Kiosk, type Tree } from './props';
 import type { RoadNetwork } from './roads';
 import { placeSignPosts, type SignPost } from './signs';
-import type { Zone, ZoneArea } from './zone';
+import type { Zone, ZoneArea, ZoneJunction } from './zone';
 
 export interface Furnished {
   area: ZoneArea;
@@ -54,21 +54,22 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
       const t = -(x - cx) * uy + (y - cy) * ux;
       return Math.abs(s) < a + FORECOURT_MARGIN && Math.abs(t) < b + FORECOURT_MARGIN;
     });
+  // Junction corners (where the posts stand) of this tile and its neighbours (Map C2a: junctions are in tiles).
+  const junctions: ZoneJunction[] = [];
+  for (let dc = -1; dc <= 1; dc++)
+    for (let dr = -1; dr <= 1; dr++) junctions.push(...(ctx.area(col + dc, row + dr)?.junctions ?? []));
   const kiosks = placeKiosks(
     roads,
     (x, y) => solid.collide(x, y, 1.5).hit || onForecourt(x, y),
     region,
-    zone.junctions,
+    junctions,
     trunks,
   );
-  const inside = (j: { x: number; y: number }) =>
-    j.x >= region.x0 && j.x < region.x1 && j.y >= region.y0 && j.y < region.y1;
   const posts = placeSignPosts(
-    zone,
+    { roundabouts: zone.roundabouts, junctions: area.junctions },
     roads,
     islands,
     (x, y) => solid.collide(x, y, 0.6).hit || nearTree(x, y, POST_TREE_CLEAR),
-    inside,
   );
   const trees = realTrees(area, (x, y) => solid.collide(x, y, 0.8).hit);
   return {

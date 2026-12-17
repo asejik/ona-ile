@@ -67,29 +67,45 @@ export interface ZoneJunction {
 }
 
 /** Ground heights (M4c) on a regular grid, row by row from the south-west corner, in game metres. */
-export interface ZoneTerrain {
+export interface ZoneGrid {
   x0: number;
   y0: number;
   step: number;
   cols: number;
   rows: number;
-  h: number[];
   /** Credit line the data's licence asks for. */
   attribution: string;
+}
+
+export interface ZoneTerrain extends ZoneGrid {
+  h: number[];
+}
+
+/**
+ * Map C2a: a tile's part of the height grid: the corners of the cells it owns (those whose south-west corner
+ * lies in it) plus one ring more, `w` columns wide, starting at column `i`, row `j` of the whole grid.
+ */
+export interface TerrainPatch {
+  i: number;
+  j: number;
+  w: number;
+  h: number[];
+}
+
+/** Map C2a: a tile's part of the land-cover grid, reaching 30 m past its ground. */
+export interface CoverPatch {
+  i: number;
+  j: number;
+  w: number;
+  c: string;
 }
 
 /**
  * Land cover (B2c) on a regular grid, row by row from the south-west corner: one ESA WorldCover class letter
  * per cell. t trees, s shrubs, g grass, c crops, b built-up, e bare, w water, m wetland.
  */
-export interface ZoneCover {
-  x0: number;
-  y0: number;
-  step: number;
-  cols: number;
-  rows: number;
+export interface ZoneCover extends ZoneGrid {
   c: string;
-  attribution: string;
 }
 
 /** A pothole (REAL-5): [x, y, radius in metres, deep (1) or shallow (0)]. */
@@ -123,6 +139,12 @@ export interface ZoneArea {
   canopies: [number, number, number, number, number, number][];
   /** Market stalls, same form as canopies. */
   stalls: [number, number, number, number, number, number][];
+  /** Junctions with plates and signpost data (Map C2a: in the tile of their centre). */
+  junctions: ZoneJunction[];
+  potholes: ZonePothole[];
+  /** Map C2a: the tile's ground heights and land cover (tiles only). */
+  heights?: TerrainPatch;
+  landCover?: CoverPatch;
 }
 
 export const AREA_PARTS = [
@@ -134,6 +156,8 @@ export const AREA_PARTS = [
   'trees',
   'canopies',
   'stalls',
+  'junctions',
+  'potholes',
 ] as const satisfies readonly (keyof ZoneArea)[];
 
 /** Checks a tile file, so a bad one fails with a clear message. Missing parts are empty. */
@@ -143,7 +167,12 @@ export function parseArea(data: unknown): ZoneArea {
   const out = {} as Record<keyof ZoneArea, unknown[]>;
   for (const k of AREA_PARTS) out[k] = Array.isArray(a[k]) ? a[k] : [];
   if (out.fronts.length !== out.buildings.length) throw new Error('Tile file: fronts and buildings differ');
-  return out as unknown as ZoneArea;
+  const area = out as unknown as ZoneArea;
+  const h = a.heights;
+  if (h && Array.isArray(h.h) && h.w > 0 && h.h.length % h.w === 0) area.heights = h;
+  const c = a.landCover;
+  if (c && typeof c.c === 'string' && c.w > 0 && c.c.length % c.w === 0) area.landCover = c;
+  return area;
 }
 
 /** One area from several tiles; worship indices are shifted to the merged building list. */
@@ -157,6 +186,8 @@ export function mergeAreas(areas: Iterable<ZoneArea>): ZoneArea {
     trees: [],
     canopies: [],
     stalls: [],
+    junctions: [],
+    potholes: [],
   };
   for (const a of areas) {
     const base = out.buildings.length;
@@ -168,8 +199,36 @@ export function mergeAreas(areas: Iterable<ZoneArea>): ZoneArea {
     out.trees.push(...a.trees);
     out.canopies.push(...a.canopies);
     out.stalls.push(...a.stalls);
+    out.junctions.push(...a.junctions);
+    out.potholes.push(...a.potholes);
   }
   return out;
+}
+
+/** Map C2a: the whole height and land-cover grids again, from the tiles' patches (for tests and tools). */
+export function wholeGrids(
+  zone: Pick<Zone, 'terrainGrid' | 'coverGrid'>,
+  areas: Iterable<ZoneArea>,
+): { terrain: ZoneTerrain | null; cover: ZoneCover | null } {
+  const tg = zone.terrainGrid;
+  const cg = zone.coverGrid;
+  const h = tg ? new Array<number>(tg.cols * tg.rows).fill(0) : null;
+  const c = cg ? new Array<string>(cg.cols * cg.rows).fill('b') : null;
+  for (const a of areas) {
+    if (tg && h && a.heights) {
+      const p = a.heights;
+      p.h.forEach((v, k) => (h[(p.j + Math.floor(k / p.w)) * tg.cols + p.i + (k % p.w)] = v));
+    }
+    if (cg && c && a.landCover) {
+      const p = a.landCover;
+      for (let k = 0; k < p.c.length; k++)
+        c[(p.j + Math.floor(k / p.w)) * cg.cols + p.i + (k % p.w)] = p.c[k]!;
+    }
+  }
+  return {
+    terrain: tg && h ? { ...tg, h } : null,
+    cover: cg && c ? { ...cg, c: c.join('') } : null,
+  };
 }
 
 /** A zone file holds the whole map's light data; with `tiles`, its per-area parts are empty and live in tiles. */
@@ -186,13 +245,12 @@ export interface Zone extends ZoneArea {
   roundabouts: ZoneRoundabout[];
   spots: ZoneSpot[];
   notebook: ZoneNotebookPlace[];
-  /** Empty for zones built without an overrides file. */
-  junctions: ZoneJunction[];
-  /** Empty for zones built without an overrides file. */
-  potholes: ZonePothole[];
-  /** Null for flat zones (built without an overrides file). */
+  /** The whole height grid, or null for flat zones (built without an overrides file) and tiled zones. */
   terrain: ZoneTerrain | null;
   cover: ZoneCover | null;
+  /** Map C2a: the height and land-cover grids' shape; their values are in the tiles' patches. */
+  terrainGrid: ZoneGrid | null;
+  coverGrid: ZoneGrid | null;
   /** Rivers and streams from OpenStreetMap: width in metres and the centre line. */
   rivers: { w: number; p: [number, number][] }[];
   /** Map C1: where the per-area data lives. Null for a zone file that holds it all. */
@@ -217,6 +275,8 @@ export function parseZone(data: unknown): Zone {
       z.cover && typeof z.cover.c === 'string' && z.cover.c.length === z.cover.cols * z.cover.rows
         ? z.cover
         : null,
+    terrainGrid: z.terrain && typeof z.terrain.step === 'number' ? gridOf(z.terrain) : null,
+    coverGrid: z.cover && typeof z.cover.step === 'number' ? gridOf(z.cover) : null,
     trees: Array.isArray(z.trees) ? z.trees : [],
     rivers: Array.isArray(z.rivers) ? z.rivers : [],
     fronts: Array.isArray(z.fronts) ? z.fronts : [],
@@ -227,6 +287,10 @@ export function parseZone(data: unknown): Zone {
     stalls: Array.isArray(z.stalls) ? z.stalls : [],
     tiles: z.tiles && typeof z.tiles.size === 'number' && Array.isArray(z.tiles.keys) ? z.tiles : null,
   } as Zone;
+}
+
+function gridOf(g: ZoneGrid): ZoneGrid {
+  return { x0: g.x0, y0: g.y0, step: g.step, cols: g.cols, rows: g.rows, attribution: g.attribution };
 }
 
 export async function loadZone(url: string): Promise<Zone> {

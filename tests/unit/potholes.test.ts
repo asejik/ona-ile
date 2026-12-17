@@ -34,8 +34,8 @@ describe('pothole hits (REAL-5)', () => {
 
   it('can be steered round', () => {
     const p = new Potholes([[10, 0, 0.8, 1]]);
-    expect(p.at(10, 1.5)).toBe(-1);
-    expect(p.at(10, 1.2)).toBe(0);
+    expect(p.at(10, 1.5)).toBeNull();
+    expect(p.at(10, 1.2)).toEqual([10, 0, 0.8, 1]);
   });
 
   it('are left out beside pickup stops and the workshop', () => {

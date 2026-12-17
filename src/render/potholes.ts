@@ -53,9 +53,14 @@ function holeTexture(): THREE.CanvasTexture {
   return t;
 }
 
+/** Potholes drawn: one instanced mesh, refilled when tiles come and go (Map C2a). */
+export interface PotholeView {
+  object: THREE.Group;
+  set(list: ZonePothole[], terrain: Terrain): void;
+}
+
 /** World (x, y) maps to Three.js (x, -z). The rim reaches a little past each pothole's radius. */
-export function buildPotholes(list: ZonePothole[], terrain: Terrain): THREE.Object3D[] {
-  if (list.length === 0) return [];
+export function createPotholeView(): PotholeView {
   const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   const mat = new THREE.MeshLambertMaterial({
     map: holeTexture(),
@@ -65,27 +70,44 @@ export function buildPotholes(list: ZonePothole[], terrain: Terrain): THREE.Obje
     polygonOffsetFactor: -6,
     polygonOffsetUnits: -6,
   });
-  const mesh = new THREE.InstancedMesh(geo, mat, list.length);
-  mesh.name = 'potholes';
-  mesh.receiveShadow = true;
+  const object = new THREE.Group();
+  let mesh: THREE.InstancedMesh | null = null;
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const tilt = new THREE.Quaternion();
   const n = new THREE.Vector3();
-  list.forEach(([x, y, r], i) => {
-    const size = r * 2 * 1.45;
-    // Turned for variety, then tilted to lie flat on the slope.
-    const [nx, ny, nz] = terrain.normal(x, y);
-    tilt.setFromUnitVectors(up, n.set(nx, nz, -ny));
-    q.setFromAxisAngle(up, (i * 2.399) % (Math.PI * 2)).premultiply(tilt);
-    m.compose(
-      new THREE.Vector3(x, terrain.heightAt(x, y) + 0.06, -y),
-      q,
-      new THREE.Vector3(size, 1, size * (0.8 + ((i * 7) % 5) * 0.08)),
-    );
-    mesh.setMatrixAt(i, m);
-  });
-  mesh.instanceMatrix.needsUpdate = true;
-  return [mesh];
+  return {
+    object,
+    set(list, terrain) {
+      if (!mesh || mesh.instanceMatrix.count < list.length) {
+        if (mesh) {
+          object.remove(mesh);
+          mesh.dispose();
+        }
+        mesh = new THREE.InstancedMesh(geo, mat, Math.max(64, list.length * 2));
+        mesh.name = 'potholes';
+        mesh.receiveShadow = true;
+        mesh.frustumCulled = false;
+        object.add(mesh);
+      }
+      list.forEach(([x, y, r], i) => {
+        const size = r * 2 * 1.45;
+        // Turned and stretched for variety by its place (the same whichever tiles are loaded), then tilted
+        // to lie flat on the slope.
+        const k = Math.abs(Math.round(x * 7 + y * 13));
+        const [nx, ny, nz] = terrain.normal(x, y);
+        tilt.setFromUnitVectors(up, n.set(nx, nz, -ny));
+        q.setFromAxisAngle(up, (k * 2.399) % (Math.PI * 2)).premultiply(tilt);
+        m.compose(
+          new THREE.Vector3(x, terrain.heightAt(x, y) + 0.06, -y),
+          q,
+          new THREE.Vector3(size, 1, size * (0.8 + (k % 5) * 0.08)),
+        );
+        mesh!.setMatrixAt(i, m);
+      });
+      mesh.count = list.length;
+      mesh.instanceMatrix.needsUpdate = true;
+    },
+  };
 }
