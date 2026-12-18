@@ -12,6 +12,7 @@ import {
   kerbDamage,
   repairCost,
   repairQuote,
+  startsPulling,
 } from './sim/damage';
 import {
   addRespect,
@@ -296,6 +297,9 @@ export function createRideLoop(d: RideDeps): RideLoop {
     const before = state.damage;
     state.damage = addDamage(state.damage, amount);
     if (Math.floor(before / 10) !== Math.floor(state.damage / 10)) save();
+    // DMG-3: the pull is felt, not seen, so say when it starts (a breakdown has its own message).
+    if (startsPulling(before, state.damage) && state.damage < BROKEN)
+      d.dialogs.toast(LATI.pulling, 'bad', 4200);
   };
 
   /** Oga Lati's card: his diagnosis, the price, and what the player's money can buy (DMG-4). */
@@ -537,7 +541,12 @@ export function createRideLoop(d: RideDeps): RideLoop {
             4200,
           );
         });
-      } else d.dialogs.toast('Welcome back. Mama is still waiting for that medicine money.');
+      } else
+        d.dialogs.toast(
+          handling(state.damage).pull > 0
+            ? `Welcome back. ${LATI.pulling}`
+            : 'Welcome back. Mama is still waiting for that medicine money.',
+        );
     },
     update(dt, player, onRoad) {
       if (state.damage >= BROKEN) {

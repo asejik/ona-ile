@@ -44,6 +44,11 @@ export function handling(damage: number): Wear {
   return { top: 1 - 0.3 * k, pull: 0.12 * k };
 }
 
+/** True when damage going from `before` to `after` is what starts the steering pulling, so the player is told once. */
+export function startsPulling(before: number, after: number): boolean {
+  return before <= WORN && after > WORN;
+}
+
 /** What a full repair costs: ₦15 a percent, rounded up to ₦50. */
 export function repairCost(damage: number): number {
   return damage <= 0 ? 0 : Math.ceil((damage * REPAIR_PER_PERCENT) / 50) * 50;
