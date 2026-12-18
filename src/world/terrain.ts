@@ -6,7 +6,12 @@
  * Map C2a: the grid's values come in the tiles' patches. A cell is read from the patch of the tile that
  * owns it (the tile its south-west corner lies in), so every lookup gives the same height whichever tiles
  * are loaded. Where no patch is loaded the ground is at 0: only far beyond the fog.
+ *
+ * R3a: with `channels`, the rivers are cut into the ground at the grid's corners (`groundAt`, and the ground
+ * mesh through `carve`). `heightAt` is the surface things stand on: the ground, or a bridge's deck, which keeps
+ * the height the ground had before the cut.
  */
+import { onDeck, type Bridge, type Channels } from './rivers';
 import type { TerrainPatch, ZoneGrid, ZoneTerrain } from './zone';
 
 const key = (c: number, r: number) => (c + 4096) * 8192 + (r + 4096);
@@ -15,14 +20,55 @@ export class Terrain {
   private readonly meta: ZoneGrid | null;
   private readonly whole: number[] | null;
   private readonly patches = new Map<number, TerrainPatch>();
+  /** How far each grid corner is cut down for the rivers (NaN until first asked). */
+  private readonly cuts: Float32Array | null;
+  private decks: readonly Bridge[] = [];
 
   /** A whole grid (with `h`), or the grid's shape with tiles of `tileSize` metres adding their patches. */
   constructor(
     t: ZoneTerrain | ZoneGrid | null,
     private readonly tileSize = 250,
+    private readonly channels: Channels | null = null,
   ) {
     this.meta = t;
     this.whole = t && 'h' in t ? t.h : null;
+    this.cuts = t && channels && !channels.empty ? new Float32Array(t.cols * t.rows).fill(NaN) : null;
+  }
+
+  /** The bridges whose decks `heightAt` stands on. */
+  setBridges(bridges: readonly Bridge[]): void {
+    this.decks = bridges;
+  }
+
+  get bridges(): readonly Bridge[] {
+    return this.decks;
+  }
+
+  /** How far grid corner (i, j) is cut down for the rivers. */
+  private cutCorner(i: number, j: number): number {
+    if (!this.cuts) return 0;
+    const t = this.meta!;
+    const k = j * t.cols + i;
+    let v = this.cuts[k]!;
+    if (Number.isNaN(v)) {
+      v = this.channels!.depth(t.x0 + i * t.step, t.y0 + j * t.step);
+      this.cuts[k] = v;
+    }
+    return v;
+  }
+
+  /** A tile's patch with the rivers cut into it, for the ground mesh. */
+  carve(patch: TerrainPatch): TerrainPatch {
+    if (!this.cuts) return patch;
+    const t = this.meta!;
+    return {
+      ...patch,
+      h: patch.h.map((v, k) => {
+        const i = Math.min(t.cols - 1, patch.i + (k % patch.w));
+        const j = Math.min(t.rows - 1, patch.j + Math.floor(k / patch.w));
+        return Math.round((v - this.cutCorner(i, j)) * 100) / 100;
+      }),
+    };
   }
 
   /** The grid's shape (null when the zone is flat). */
@@ -46,14 +92,52 @@ export class Terrain {
     return patch.h[pj * patch.w + pi]!;
   }
 
-  /** Ground height at world (x, y), in game metres. Outside the grid, the nearest edge. */
+  /**
+   * Height of the surface at world (x, y), in game metres: a bridge's deck where there is one, else the
+   * ground. Outside the grid, the nearest edge.
+   */
   heightAt(x: number, y: number): number {
+    for (const b of this.decks) if (onDeck(b, x, y)) return this.sample(x, y, false);
+    return this.sample(x, y, true);
+  }
+
+  /** Height of the ground at (x, y) before the rivers were cut: a bridge's deck, wherever the deck is. */
+  deckAt(x: number, y: number): number {
+    return this.sample(x, y, false);
+  }
+
+  /** Height of the ground at (x, y), rivers cut in, ignoring bridges. */
+  groundAt(x: number, y: number): number {
+    return this.sample(x, y, true);
+  }
+
+  /** How far the ground at (x, y) was cut down for the rivers, as the ground mesh draws it. */
+  cutAt(x: number, y: number): number {
     const t = this.meta;
-    if (!t) return 0;
+    if (!this.cuts || !t) return 0;
+    const [i, j, tx, ty] = this.cell(t, x, y);
+    return blend(
+      tx,
+      ty,
+      this.cutCorner(i, j),
+      this.cutCorner(i + 1, j),
+      this.cutCorner(i, j + 1),
+      this.cutCorner(i + 1, j + 1),
+    );
+  }
+
+  private cell(t: ZoneGrid, x: number, y: number): [number, number, number, number] {
     const fx = Math.min(t.cols - 1.000001, Math.max(0, (x - t.x0) / t.step));
     const fy = Math.min(t.rows - 1.000001, Math.max(0, (y - t.y0) / t.step));
     const i = Math.floor(fx);
     const j = Math.floor(fy);
+    return [i, j, fx - i, fy - j];
+  }
+
+  private sample(x: number, y: number, cut: boolean): number {
+    const t = this.meta;
+    if (!t) return 0;
+    const [i, j, tx, ty] = this.cell(t, x, y);
     let patch: TerrainPatch | null = null;
     if (!this.whole) {
       const s = this.tileSize;
@@ -62,14 +146,8 @@ export class Terrain {
         null;
       if (!patch) return 0;
     }
-    const tx = fx - i;
-    const ty = fy - j;
-    const h00 = this.corner(patch, i, j);
-    const h10 = this.corner(patch, i + 1, j);
-    const h01 = this.corner(patch, i, j + 1);
-    const h11 = this.corner(patch, i + 1, j + 1);
-    // Two triangles per cell, split from (i, j) to (i + 1, j + 1).
-    return tx >= ty ? h00 + tx * (h10 - h00) + ty * (h11 - h10) : h00 + tx * (h11 - h01) + ty * (h01 - h00);
+    const h = (a: number, b: number) => this.corner(patch, a, b) - (cut ? this.cutCorner(a, b) : 0);
+    return blend(tx, ty, h(i, j), h(i + 1, j), h(i, j + 1), h(i + 1, j + 1));
   }
 
   /** Rise per metre along heading `h` at (x, y): positive uphill. */
@@ -89,4 +167,9 @@ export class Terrain {
     const l = Math.hypot(gx, gy, 1);
     return [-gx / l, -gy / l, 1 / l];
   }
+}
+
+/** A value across a grid cell, split into two triangles from (i, j) to (i + 1, j + 1). */
+function blend(tx: number, ty: number, h00: number, h10: number, h01: number, h11: number): number {
+  return tx >= ty ? h00 + tx * (h10 - h00) + ty * (h11 - h10) : h00 + tx * (h11 - h01) + ty * (h01 - h00);
 }

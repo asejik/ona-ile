@@ -1,0 +1,449 @@
+/**
+ * R3a: rivers run in channels cut into the ground, and the roads cross them on bridges.
+ *
+ * The channel is cut at the ground grid's corners (so the drawn ground and `Terrain` agree), deepest along
+ * the river and easing out to nothing a little way off. A road crossing a river keeps the ground's height
+ * from before the cut: that stretch is the bridge's deck, with parapets along its edges.
+ */
+import type { Zone } from './zone';
+
+type Pt = [number, number];
+
+/** How deep the channel is (game metres), how far from the river it stays that deep, and where it ends. */
+export const CHANNEL = { depth: 3.5, full: 8, edge: 24 } as const;
+/** Parapets stand where the ground under the deck is at least this far down. */
+const PARAPET_FROM = 0.3;
+/** The deck ends where the cut under the road is less than this (the step is hidden in the road's slope). */
+const DECK_END = 0.05;
+/** How far a bridge may reach from the river along its road, each way. */
+const REACH = 80;
+const CELL = 40;
+
+/** The rivers' centre lines, kept in a grid of cells for quick lookups nearby. */
+export class Channels {
+  /** Per segment: ax, ay, bx, by. */
+  private readonly segs: number[] = [];
+  private readonly cells = new Map<number, number[]>();
+
+  constructor(rivers: Zone['rivers']) {
+    for (const river of rivers) {
+      for (let k = 1; k < river.p.length; k++) {
+        const [ax, ay] = river.p[k - 1]!;
+        const [bx, by] = river.p[k]!;
+        const s = this.segs.length / 4;
+        this.segs.push(ax, ay, bx, by);
+        const m = CHANNEL.edge;
+        for (
+          let cx = Math.floor((Math.min(ax, bx) - m) / CELL);
+          cx <= Math.floor((Math.max(ax, bx) + m) / CELL);
+          cx++
+        )
+          for (
+            let cy = Math.floor((Math.min(ay, by) - m) / CELL);
+            cy <= Math.floor((Math.max(ay, by) + m) / CELL);
+            cy++
+          ) {
+            const key = cellKey(cx, cy);
+            const list = this.cells.get(key);
+            if (list) list.push(s);
+            else this.cells.set(key, [s]);
+          }
+      }
+    }
+  }
+
+  get empty(): boolean {
+    return this.segs.length === 0;
+  }
+
+  /** Distance to the nearest river centre line, if one is within the channel's reach; else Infinity. */
+  distance(x: number, y: number): number {
+    const list = this.cells.get(cellKey(Math.floor(x / CELL), Math.floor(y / CELL)));
+    if (!list) return Infinity;
+    let best = Infinity;
+    for (const s of list) best = Math.min(best, segDist(x, y, this.segs, s * 4));
+    return best;
+  }
+
+  /** How far the ground is lowered at (x, y). */
+  depth(x: number, y: number): number {
+    const d = this.distance(x, y);
+    if (d <= CHANNEL.full) return CHANNEL.depth;
+    if (d >= CHANNEL.edge) return 0;
+    const t = (d - CHANNEL.full) / (CHANNEL.edge - CHANNEL.full);
+    return CHANNEL.depth * (1 - t * t * (3 - 2 * t));
+  }
+}
+
+const cellKey = (cx: number, cy: number) => (cx + 32768) * 65536 + (cy + 32768);
+
+function segDist(x: number, y: number, s: readonly number[], o: number): number {
+  const ax = s[o]!;
+  const ay = s[o + 1]!;
+  const ex = s[o + 2]! - ax;
+  const ey = s[o + 3]! - ay;
+  const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
+  return Math.hypot(x - ax - t * ex, y - ay - t * ey);
+}
+
+/** Distance from a point to a polyline. */
+export function lineDist(x: number, y: number, pts: readonly Pt[]): number {
+  let best = Infinity;
+  for (let k = 1; k < pts.length; k++) {
+    const [ax, ay] = pts[k - 1]!;
+    const [bx, by] = pts[k]!;
+    best = Math.min(best, segDist(x, y, [ax, ay, bx, by], 0));
+  }
+  return best;
+}
+
+export interface Bridge {
+  /** The road (index in the zone's roads) whose crossing this is. */
+  road: number;
+  /** It and the roads it runs on into, on either side. */
+  chain: number[];
+  /** True where the road crosses the river; false for a road joining another bridge's deck. */
+  crossing: boolean;
+  /** The deck's centre line, from one end to the other. */
+  pts: Pt[];
+  /** Half the deck's width: the road's, plus room for the parapets. */
+  hw: number;
+  /** Bounding box of the deck: x0, y0, x1, y1. */
+  box: [number, number, number, number];
+  /** Where the road crosses the river's centre line, and the river's half-width there. */
+  at: Pt;
+  river: number;
+  /** The parapets: lines along the deck's outer edges, where the ground below has dropped away. */
+  parapets: Pt[][];
+  /** Piers on the river's banks: a point on the deck's centre line and the deck's heading there. */
+  piers: { p: Pt; h: number }[];
+}
+
+/** The deck's width beyond the road's edge: room for the road's shoulder and drains, then the parapet. */
+export const DECK_MARGIN = 1.6;
+/** The parapet's distance out from the road's edge (its middle), its thickness and height. */
+export const PARAPET = { out: 1.4, thick: 0.3, height: 0.85 } as const;
+
+/**
+ * Every place a road crosses a river, as a bridge. `cut(x, y)` is how far the ground there was lowered
+ * (Terrain.cutAt). OpenStreetMap splits a road at each end of its bridge, so a bridge follows its road into
+ * the stretch on either side until the cut runs out (or a junction).
+ */
+export function findBridges(
+  zone: Pick<Zone, 'roads' | 'nodes' | 'rivers'>,
+  cut: (x: number, y: number) => number,
+): Bridge[] {
+  const { roads, nodes, rivers } = zone;
+  const at = new Map<number, number[]>();
+  roads.forEach((r, i) => {
+    for (const n of new Set(r.p)) {
+      const list = at.get(n);
+      if (list) list.push(i);
+      else at.set(n, [i]);
+    }
+  });
+  const pt = (n: number): Pt => [nodes[n]![0], nodes[n]![1]];
+  /** The road that carries on from road `ri` at its end node `n`, if the road simply continues there. */
+  const next = (ri: number, n: number): number | null => {
+    const others = (at.get(n) ?? []).filter((q) => q !== ri);
+    if (others.length !== 1) return null;
+    const q = roads[others[0]!]!;
+    return q.p[0] === n || q.p[q.p.length - 1] === n ? others[0]! : null;
+  };
+  const bridges: Bridge[] = [];
+  roads.forEach((road, ri) => {
+    const own = road.p.map(pt);
+    const crossings: Pt[] = [];
+    for (let k = 1; k < own.length; k++)
+      for (const river of rivers)
+        for (let m = 1; m < river.p.length; m++) {
+          const q = cross(own[k - 1]!, own[k]!, river.p[m - 1]!, river.p[m]!);
+          if (q) crossings.push(q);
+        }
+    if (!crossings.length) return;
+    // The road with the stretches before and after it.
+    const chain: Pt[] = [...own];
+    const used = new Set([ri]);
+    for (const end of [0, 1] as const) {
+      let cur = ri;
+      let node = end ? road.p[road.p.length - 1]! : road.p[0]!;
+      let length = 0;
+      while (length < REACH) {
+        const q = next(cur, node);
+        if (q === null || used.has(q)) break;
+        used.add(q);
+        const qp = roads[q]!.p;
+        // Its points running away from the shared node.
+        const away = (qp[0] === node ? qp : [...qp].reverse()).slice(1);
+        const pts = away.map(pt);
+        let prev = pt(node);
+        for (const p of pts) {
+          length += Math.hypot(p[0] - prev[0], p[1] - prev[1]);
+          prev = p;
+        }
+        if (end) chain.push(...pts);
+        else chain.unshift(...pts.reverse());
+        node = away[away.length - 1]!;
+        cur = q;
+      }
+    }
+    const along = lengths(chain);
+    const total = along[along.length - 1]!;
+    const spans: [number, number, Pt][] = [];
+    for (const c of crossings) {
+      const s = project(chain, along, c);
+      let s0 = s;
+      let s1 = s;
+      while (s0 > 0 && cut(...pointAt(chain, along, s0)) >= DECK_END) s0 = Math.max(0, s0 - 1);
+      while (s1 < total && cut(...pointAt(chain, along, s1)) >= DECK_END) s1 = Math.min(total, s1 + 1);
+      const last = spans[spans.length - 1];
+      if (last && s0 <= last[1]) last[1] = Math.max(last[1], s1);
+      else spans.push([s0, s1, c]);
+    }
+    for (const [s0, s1, c] of spans) {
+      const pts = slice(chain, along, s0, s1);
+      const hw = road.w / 2 + DECK_MARGIN;
+      const xs = pts.map((p) => p[0]);
+      const ys = pts.map((p) => p[1]);
+      bridges.push({
+        road: ri,
+        chain: [...used],
+        crossing: true,
+        pts,
+        hw,
+        box: [Math.min(...xs) - hw, Math.min(...ys) - hw, Math.max(...xs) + hw, Math.max(...ys) + hw],
+        at: c,
+        river: riverHalfWidth(rivers, c),
+        parapets: [],
+        piers: piers(pts, rivers, c),
+      });
+    }
+  });
+  // A road joining on a deck leaves it at the deck's height too, until the cut under it runs out.
+  const onBridges = new Set(bridges.flatMap((b) => b.chain));
+  for (const b of [...bridges]) {
+    roads.forEach((road, ri) => {
+      if (onBridges.has(ri)) return;
+      road.p.forEach((n, k) => {
+        const [x, y] = pt(n);
+        if (!onDeck(b, x, y)) return;
+        for (const dir of [-1, 1]) {
+          const line: Pt[] = [];
+          for (let i = k; i >= 0 && i < road.p.length; i += dir) line.push(pt(road.p[i]!));
+          if (line.length < 2) continue;
+          const along = lengths(line);
+          const total = along[along.length - 1]!;
+          let s1 = 0;
+          while (s1 < total && s1 < REACH && cut(...pointAt(line, along, s1)) >= DECK_END)
+            s1 = Math.min(total, s1 + 1);
+          if (s1 < 1) continue;
+          const pts = slice(line, along, 0, s1);
+          const hw = road.w / 2 + DECK_MARGIN;
+          const xs = pts.map((p) => p[0]);
+          const ys = pts.map((p) => p[1]);
+          bridges.push({
+            road: ri,
+            chain: [ri],
+            crossing: false,
+            pts,
+            hw,
+            box: [Math.min(...xs) - hw, Math.min(...ys) - hw, Math.max(...xs) + hw, Math.max(...ys) + hw],
+            at: [x, y],
+            river: riverHalfWidth(rivers, [x, y]),
+            parapets: [],
+            piers: [],
+          });
+          onBridges.add(ri);
+        }
+      });
+    });
+  }
+  // Parapets along each deck's outer edges, where the ground has dropped away and no other road's surface
+  // is there (the other half of a dual carriageway, or a road joining).
+  for (const b of bridges) {
+    const others = roads
+      .map((r, i) => ({ r, i, pts: r.p.map(pt) }))
+      .filter(({ i, pts }) => !b.chain.includes(i) && pts.some(([x, y]) => near(b.box, x, y, 60)));
+    for (const side of [1, -1]) {
+      const off = side * (b.hw - DECK_MARGIN + PARAPET.out);
+      let run: Pt[] = [];
+      for (const p of offsetLine(densify(b.pts, 2), off)) {
+        const keep =
+          cut(p[0], p[1]) >= PARAPET_FROM &&
+          !others.some(({ r, pts }) => lineDist(p[0], p[1], pts) < r.w / 2);
+        if (keep) run.push(p);
+        else {
+          if (run.length > 1) b.parapets.push(run);
+          run = [];
+        }
+      }
+      if (run.length > 1) b.parapets.push(run);
+    }
+  }
+  return bridges;
+}
+
+function near(box: readonly number[], x: number, y: number, m: number): boolean {
+  return x > box[0]! - m && x < box[2]! + m && y > box[1]! - m && y < box[3]! + m;
+}
+
+/** Is (x, y) on a bridge's deck? */
+export function onDeck(b: Bridge, x: number, y: number): boolean {
+  return near(b.box, x, y, 0) && lineDist(x, y, b.pts) <= b.hw;
+}
+
+/** Where the deck passes over each bank: a little way out from the water on both sides of the crossing. */
+function piers(pts: readonly Pt[], rivers: Zone['rivers'], at: Pt): { p: Pt; h: number }[] {
+  const out: { p: Pt; h: number }[] = [];
+  const bank = riverHalfWidth(rivers, at) + 1.5;
+  const line = densify(pts, 0.5);
+  const dist = line.map(([x, y]) => Math.min(...rivers.map((r) => lineDist(x, y, r.p))));
+  for (let k = 1; k < line.length; k++) {
+    if (dist[k - 1]! < bank === dist[k]! < bank) continue;
+    const [ax, ay] = line[k - 1]!;
+    const [bx, by] = line[k]!;
+    out.push({ p: [(ax + bx) / 2, (ay + by) / 2], h: Math.atan2(by - ay, bx - ax) });
+  }
+  return out;
+}
+
+function riverHalfWidth(rivers: Zone['rivers'], [x, y]: Pt): number {
+  let best = Infinity;
+  let hw = 4;
+  for (const r of rivers) {
+    const d = lineDist(x, y, r.p);
+    if (d < best) {
+      best = d;
+      hw = r.w / 2;
+    }
+  }
+  return hw;
+}
+
+function cross(a: Pt, b: Pt, c: Pt, d: Pt): Pt | null {
+  const cr = (o: Pt, p: Pt, q: Pt) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+  const d1 = cr(c, d, a);
+  const d2 = cr(c, d, b);
+  const d3 = cr(a, b, c);
+  const d4 = cr(a, b, d);
+  if (d1 > 0 === d2 > 0 || d3 > 0 === d4 > 0) return null;
+  const t = d1 / (d1 - d2);
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+
+function lengths(pts: readonly Pt[]): number[] {
+  const out = [0];
+  for (let k = 1; k < pts.length; k++)
+    out.push(out[k - 1]! + Math.hypot(pts[k]![0] - pts[k - 1]![0], pts[k]![1] - pts[k - 1]![1]));
+  return out;
+}
+
+function pointAt(pts: readonly Pt[], along: readonly number[], s: number): Pt {
+  let k = 1;
+  while (k < pts.length - 1 && along[k]! < s) k++;
+  const l = along[k]! - along[k - 1]! || 1;
+  const t = Math.max(0, Math.min(1, (s - along[k - 1]!) / l));
+  const [ax, ay] = pts[k - 1]!;
+  const [bx, by] = pts[k]!;
+  return [ax + (bx - ax) * t, ay + (by - ay) * t];
+}
+
+/** How far along the line its nearest point to `p` is. */
+function project(pts: readonly Pt[], along: readonly number[], [x, y]: Pt): number {
+  let best = Infinity;
+  let s = 0;
+  for (let k = 1; k < pts.length; k++) {
+    const [ax, ay] = pts[k - 1]!;
+    const ex = pts[k]![0] - ax;
+    const ey = pts[k]![1] - ay;
+    const l2 = ex * ex + ey * ey || 1;
+    const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / l2));
+    const d = Math.hypot(x - ax - t * ex, y - ay - t * ey);
+    if (d < best) {
+      best = d;
+      s = along[k - 1]! + t * Math.sqrt(l2);
+    }
+  }
+  return s;
+}
+
+/** The part of the line from `s0` to `s1` along it. */
+function slice(pts: readonly Pt[], along: readonly number[], s0: number, s1: number): Pt[] {
+  const out: Pt[] = [pointAt(pts, along, s0)];
+  for (let k = 0; k < pts.length; k++) if (along[k]! > s0 && along[k]! < s1) out.push(pts[k]!);
+  out.push(pointAt(pts, along, s1));
+  return out;
+}
+
+/** The line with points added so none are more than `step` apart. */
+export function densify(pts: readonly Pt[], step: number): Pt[] {
+  const out: Pt[] = [pts[0]!];
+  for (let k = 1; k < pts.length; k++) {
+    const [ax, ay] = pts[k - 1]!;
+    const [bx, by] = pts[k]!;
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / step));
+    for (let i = 1; i <= n; i++) out.push([ax + ((bx - ax) * i) / n, ay + ((by - ay) * i) / n]);
+  }
+  return out;
+}
+
+/** The line moved sideways by `d` (to the left of its direction when positive). */
+export function offsetLine(pts: readonly Pt[], d: number): Pt[] {
+  return pts.map((p, i) => {
+    const a = pts[Math.max(0, i - 1)]!;
+    const b = pts[Math.min(pts.length - 1, i + 1)]!;
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [p[0] - ((b[1] - a[1]) / l) * d, p[1] + ((b[0] - a[0]) / l) * d];
+  });
+}
+
+/**
+ * What the keke can't drive through: the water (except where a road runs by it or over it) and the bridges'
+ * parapets. Polygons as flat [x0, y0, x1, y1, ...] lists.
+ */
+export function riverObstacles(
+  zone: Pick<Zone, 'roads' | 'nodes' | 'rivers'>,
+  bridges: readonly Bridge[],
+  kekeRadius: number,
+): number[][] {
+  const out: number[][] = [];
+  const roadLines = zone.roads.map((r) => {
+    const pts = r.p.map((n): Pt => [zone.nodes[n]![0], zone.nodes[n]![1]]);
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    return { w: r.w, pts, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
+  });
+  for (const river of zone.rivers) {
+    const hw = river.w / 2;
+    const pts = densify(river.p, 4);
+    for (let k = 1; k < pts.length; k++) {
+      const [ax, ay] = pts[k - 1]!;
+      const [bx, by] = pts[k]!;
+      const mx = (ax + bx) / 2;
+      const my = (ay + by) / 2;
+      // Room for the keke on any road beside or over the water.
+      const byRoad = roadLines.some(
+        (r) =>
+          near(r.box, mx, my, r.w / 2 + hw + kekeRadius + 3) &&
+          lineDist(mx, my, r.pts) < r.w / 2 + hw + kekeRadius + 2.5,
+      );
+      if (byRoad) continue;
+      const l = Math.hypot(bx - ax, by - ay) || 1;
+      const ox = (-(by - ay) / l) * hw;
+      const oy = ((bx - ax) / l) * hw;
+      out.push([ax + ox, ay + oy, ax - ox, ay - oy, bx - ox, by - oy, bx + ox, by + oy]);
+    }
+  }
+  const t = PARAPET.thick / 2;
+  for (const b of bridges)
+    for (const run of b.parapets)
+      for (let k = 1; k < run.length; k++) {
+        const [ax, ay] = run[k - 1]!;
+        const [bx, by] = run[k]!;
+        const l = Math.hypot(bx - ax, by - ay) || 1;
+        const ox = (-(by - ay) / l) * t;
+        const oy = ((bx - ax) / l) * t;
+        out.push([ax + ox, ay + oy, ax - ox, ay - oy, bx - ox, by - oy, bx + ox, by + oy]);
+      }
+  return out;
+}

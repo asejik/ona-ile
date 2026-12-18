@@ -74,8 +74,8 @@ describe('stepVehicle', () => {
 
 describe('hills (M4c)', () => {
   const slope = (grade: number): DriveEnvironment => ({ ...open, grade: () => grade });
-  // About 4°: the steepest roads in zone 1.
-  const STEEP = 0.07;
+  // About 8°: the steepest roads in zone 1, now the hills are drawn twice as tall (R3a).
+  const STEEP = 0.14;
 
   it('slows the keke going uphill', () => {
     const flat = drive({ gas: 1 }, 20);
@@ -92,8 +92,8 @@ describe('hills (M4c)', () => {
     expect(down.v).toBeGreaterThan(6);
   });
 
-  it('keeps rolling down a main-road hill (about 2.5°), where it would stop on the flat', () => {
-    const v = drive({}, 6, slope(-0.044), Object.assign(createVehicle(0, 0, 0), { v: 8 }));
+  it('keeps rolling down a main-road hill (about 5°), where it would stop on the flat', () => {
+    const v = drive({}, 6, slope(-0.088), Object.assign(createVehicle(0, 0, 0), { v: 8 }));
     expect(v.v).toBeGreaterThan(7.5);
   });
 

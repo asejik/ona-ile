@@ -12,7 +12,7 @@ import { createMarkers } from './render/markers';
 import { createScene, type GameScene } from './render/scene';
 import { Potholes } from './sim/potholes';
 import { createTraffic, pushOutOfTraffic, stepTraffic } from './sim/traffic';
-import { createVehicle, stepVehicle, type VehicleState } from './sim/vehicle';
+import { createVehicle, KEKE, stepVehicle, type VehicleState } from './sim/vehicle';
 import { CHALLENGES } from './story/content';
 import { createWardens, nearestWarden, secondsLeft, stepWardens, wardenRules } from './sim/wardens';
 import { createSound } from './ui/audio';
@@ -29,6 +29,7 @@ import { createTracker } from './ui/tracker';
 import { Obstacles, areaPolygons, type CollisionResult } from './world/collision';
 import { furnishTile, type Furnished } from './world/furnish';
 import { roundaboutIslands, seededRandom, type Tree } from './world/props';
+import { Channels, findBridges, riverObstacles } from './world/rivers';
 import { RoadNetwork } from './world/roads';
 import { TileStreamer, tileKey } from './world/tiles';
 import { buildSpots } from './world/spots';
@@ -42,6 +43,7 @@ import {
   buildGroundTile,
   buildIslands,
   buildRiverTile,
+  buildBridgeTile,
   buildRoadTile,
   roadsByTile,
 } from './render/world';
@@ -136,12 +138,14 @@ async function boot(): Promise<void> {
   if (!zone.tiles) throw new Error('Zone file has no tiles');
   const tiles = zone.tiles;
   // Map C2a: the ground's heights, land cover, junctions and potholes come with the tiles too.
-  const terrain = new Terrain(zone.terrain ?? zone.terrainGrid, tiles.size);
+  // R3a: the rivers are cut into the ground, and the roads cross them on bridges.
+  const terrain = new Terrain(zone.terrain ?? zone.terrainGrid, tiles.size, new Channels(zone.rivers));
+  terrain.setBridges(findBridges(zone, (x, y) => terrain.cutAt(x, y)));
   const roadTiles = roadsByTile(zone, tiles.size);
   let potholesRef: Potholes | null = null;
   let potholesChanged = false;
   // Map C1: footprints, walls and landmarks of the tiles with data (and the roundabout islands) ...
-  const solid = new Obstacles(zone);
+  const solid = new Obstacles(zone, riverObstacles(zone, terrain.bridges, KEKE.radius));
   // ... and the kiosks and sign poles of the furnished tiles, kept apart so props never depend on each other.
   const props = new Obstacles({ roundabouts: [] });
   const collide = (x: number, y: number, r: number): CollisionResult => {
@@ -222,8 +226,10 @@ async function boot(): Promise<void> {
     const inTile = (x: number, y: number) => Math.floor(x / s) === c && Math.floor(y / s) === r;
     const cover =
       zone.coverGrid && f.area.landCover ? { grid: zone.coverGrid, patch: f.area.landCover } : null;
-    const ground = buildGroundTile(zone.terrainGrid, f.area.heights, cover, sceneRef.groundTexture, c, r, s);
+    const heights = f.area.heights && terrain.carve(f.area.heights);
+    const ground = buildGroundTile(zone.terrainGrid, heights, cover, sceneRef.groundTexture, c, r, s);
     const rivers = buildRiverTile(zone.rivers, terrain, c, r, s);
+    const bridges = buildBridgeTile(terrain.bridges, terrain, c, r, s);
     const roadLayers = buildRoadTile(
       zone,
       roads,
@@ -239,6 +245,7 @@ async function boot(): Promise<void> {
       [
         ...(ground ? [ground] : []),
         ...(rivers ? [rivers] : []),
+        ...(bridges ? [bridges] : []),
         ...buildIslands(
           islands.filter((i) => inTile(i.x, i.y)),
           terrain,

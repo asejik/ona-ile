@@ -825,6 +825,9 @@ DEM_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data"
 TERRAIN_STEP = 20.0  # game metres between height samples
 TERRAIN_MARGIN = 300.0  # past the zone bounds, so the edge of the ground stays in the haze
 DEM_SMOOTH = 2  # box blur radius in source cells (5 x 5 cells, about 150 m): the model includes buildings
+# R3a (owner, 2026-12-18): the hills are drawn twice as tall as they are, so they can be seen from the keke
+# (the slope pull in src/sim/vehicle.ts is halved to match, so they drive the same).
+RELIEF = 2.0
 
 
 def load_dem(path=DEM_PATH):
@@ -884,7 +887,7 @@ def build_terrain(bounds, to_lonlat, scale, dem=None):
         "cols": nx,
         "rows": ny,
         # Row by row from the south-west corner, in game metres above the lowest point.
-        "h": [round((h - base) * scale, 1) for h in hs],
+        "h": [round((h - base) * scale * RELIEF, 1) for h in hs],
         "base": round(base, 1),
         "attribution": meta["attribution"],
     }
