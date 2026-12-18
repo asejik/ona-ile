@@ -18,8 +18,10 @@ export interface Island {
   y: number;
   /** Radius of the roundabout ring (road centre line). */
   r: number;
-  /** Radius of the solid grass island in the middle. */
+  /** How far the island reaches from its centre at its narrowest (its outline may be an oval). */
   island: number;
+  /** The island's outline, counter-clockwise, as a flat [x0, y0, x1, y1, ...] list. */
+  poly: number[];
   name: string;
 }
 
@@ -29,11 +31,90 @@ export interface Island {
  * the map is true size now, so the same roundabouts measure 12–40.
  */
 const ISLAND_R: [number, number] = [12, 40];
+/** The kerb's gap between the ring road's inner edge and the grass. */
+const ISLAND_KERB_GAP = 0.3;
 
-export function roundaboutIslands(zone: Pick<Zone, 'roundabouts'>): Island[] {
+/**
+ * R2: the islands follow their ring road's own shape (some roundabouts are ovals), set in from its centre
+ * line by half the road's width. A roundabout whose ring isn't in the zone keeps a round island.
+ */
+export function roundaboutIslands(
+  zone: Pick<Zone, 'roundabouts'> & Partial<Pick<Zone, 'roads' | 'nodes'>>,
+): Island[] {
+  const nodes = zone.nodes ?? [];
+  const rings = (zone.roads ?? [])
+    .filter((r) => r.rb && r.p.length > 4 && r.p[0] === r.p[r.p.length - 1])
+    .map((r) => {
+      const pts = r.p.slice(0, -1).map((i) => nodes[i]!);
+      const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+      const cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+      return { pts, cx, cy, w: r.w };
+    });
   return zone.roundabouts
     .filter((r) => r.r >= ISLAND_R[0] && r.r <= ISLAND_R[1])
-    .map((r) => ({ x: r.x, y: r.y, r: r.r, island: Math.max(2.4, r.r - 6.3), name: r.name }));
+    .map((r) => {
+      const ring = rings.find((g) => Math.hypot(g.cx - r.x, g.cy - r.y) < r.r * 0.5);
+      const poly = ring
+        ? offsetPolygon(
+            ring.pts.flatMap((p) => [p[0], p[1]]),
+            -(ring.w / 2 + ISLAND_KERB_GAP),
+          )
+        : circlePolygon(r.x, r.y, Math.max(2.4, r.r - 6.3), 28);
+      return { x: r.x, y: r.y, r: r.r, island: insideReach(poly, r.x, r.y), poly, name: r.name };
+    });
+}
+
+/**
+ * A closed polygon moved out by `d` metres (in when `d` is negative), each corner mitred. Returned
+ * counter-clockwise whatever the input's direction.
+ */
+export function offsetPolygon(poly: readonly number[], d: number): number[] {
+  const n = poly.length / 2;
+  let area = 0;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    area += poly[2 * i]! * poly[2 * j + 1]! - poly[2 * j]! * poly[2 * i + 1]!;
+  }
+  const at = (i: number): [number, number] => {
+    const k = area > 0 ? (i + n) % n : (n - 1 - ((i + n) % n)) % n;
+    return [poly[2 * k]!, poly[2 * k + 1]!];
+  };
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const [px, py] = at(i - 1);
+    const [x, y] = at(i);
+    const [qx, qy] = at(i + 1);
+    // Outward normals of the two edges at this corner (the right-hand side of a counter-clockwise edge).
+    const l1 = Math.hypot(x - px, y - py) || 1;
+    const l2 = Math.hypot(qx - x, qy - y) || 1;
+    const n1x = (y - py) / l1;
+    const n1y = -(x - px) / l1;
+    const n2x = (qy - y) / l2;
+    const n2y = -(qx - x) / l2;
+    const bx = n1x + n2x;
+    const by = n1y + n2y;
+    const bl = Math.hypot(bx, by) || 1;
+    // The mitre grows as the corner sharpens; capped so a spike can't shoot out.
+    const m = d / Math.max(0.5, (bx / bl) * n1x + (by / bl) * n1y);
+    out.push(x + (bx / bl) * m, y + (by / bl) * m);
+  }
+  return out;
+}
+
+/** The shortest distance from a point inside a polygon to its edge. */
+export function insideReach(poly: readonly number[], x: number, y: number): number {
+  const n = poly.length / 2;
+  let best = Infinity;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const ax = poly[2 * i]!;
+    const ay = poly[2 * i + 1]!;
+    const ex = poly[2 * j]! - ax;
+    const ey = poly[2 * j + 1]! - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
+    best = Math.min(best, Math.hypot(x - ax - t * ex, y - ay - t * ey));
+  }
+  return best;
 }
 
 /** A polygon approximating a circle, counter-clockwise, as a flat [x0, y0, x1, y1, ...] list. */
