@@ -1,3 +1,4 @@
+import { FLY_LOW } from './flyovers';
 import type { Zone } from './zone';
 
 export interface Segment {
@@ -11,6 +12,8 @@ export interface Segment {
   hw: number;
   /** Index into Zone.roads. */
   road: number;
+  /** R3b: 1 when the segment is on a flyover's deck, up off the ground (0 on the ground and the ramps' feet). */
+  lift: 0 | 1;
 }
 
 export interface Edge {
@@ -20,6 +23,8 @@ export interface Edge {
   ok: boolean;
   /** Width of the road this edge belongs to, in metres. */
   w: number;
+  /** R3b: 1 when the edge is on a flyover's deck (see Segment.lift). */
+  lift: 0 | 1;
 }
 
 export interface RoadHit {
@@ -57,11 +62,12 @@ export class RoadNetwork {
         const [bx, by] = nodes[b]!;
         const len = Math.hypot(bx - ax, by - ay);
         if (len < 0.05) continue;
-        this.adjacency[a]!.push({ to: b, len, ok: true, w: road.w });
-        this.adjacency[b]!.push({ to: a, len, ok: !oneWay, w: road.w });
+        const lift = road.rise && Math.max(road.rise[i]!, road.rise[i + 1]!) >= FLY_LOW ? 1 : 0;
+        this.adjacency[a]!.push({ to: b, len, ok: true, w: road.w, lift });
+        this.adjacency[b]!.push({ to: a, len, ok: !oneWay, w: road.w, lift });
         this.nodeWidth[a] = Math.max(this.nodeWidth[a]!, road.w);
         this.nodeWidth[b] = Math.max(this.nodeWidth[b]!, road.w);
-        this.segments.push({ a, b, ax, ay, bx, by, hw: road.w / 2, road: roadIndex });
+        this.segments.push({ a, b, ax, ay, bx, by, hw: road.w / 2, road: roadIndex, lift });
       }
     });
     this.segments.forEach((s, i) => {
@@ -81,14 +87,15 @@ export class RoadNetwork {
     this.mainNodes = this.largestComponent();
   }
 
-  /** Signed distance to the nearest road edge at (x, y). */
-  nearest(x: number, y: number): RoadHit {
+  /** Signed distance to the nearest road edge at (x, y); with `level` (R3b), only roads on that level. */
+  nearest(x: number, y: number, level?: number): RoadHit {
     const cell = this.grid.get(key(Math.floor(x / CELL), Math.floor(y / CELL)));
     if (!cell) return { dist: FAR, seg: -1 };
     let best = FAR;
     let seg = -1;
     for (const i of cell) {
       const s = this.segments[i]!;
+      if (level !== undefined && s.lift !== (level >= 1 ? 1 : 0)) continue;
       const ex = s.bx - s.ax;
       const ey = s.by - s.ay;
       const t = clamp(((x - s.ax) * ex + (y - s.ay) * ey) / (ex * ex + ey * ey), 0, 1);
@@ -101,9 +108,9 @@ export class RoadNetwork {
     return { dist: best, seg };
   }
 
-  /** Name of the road at (x, y), or "" when off-road or unnamed. */
-  roadNameAt(x: number, y: number): string {
-    const hit = this.nearest(x, y);
+  /** Name of the road at (x, y), or "" when off-road or unnamed; with `level`, only roads on that level. */
+  roadNameAt(x: number, y: number, level?: number): string {
+    const hit = this.nearest(x, y, level);
     if (hit.seg < 0 || hit.dist > 1) return '';
     return this.zone.roads[this.segments[hit.seg]!.road]!.n;
   }

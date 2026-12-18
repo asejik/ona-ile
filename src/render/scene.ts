@@ -46,7 +46,8 @@ export interface SceneOptions {
 }
 
 export interface GameScene {
-  render(player: VehicleState, dt: number): void;
+  /** `level`: 1 when the keke is up on a flyover's deck (R3b). */
+  render(player: VehicleState, dt: number, level?: number): void;
   resize(): void;
   /** Shakes the camera after a collision (skipped when reduced motion is on). */
   bump(impact: number): void;
@@ -130,7 +131,7 @@ export function createScene(
   const terrain = world.terrain;
   const ground = (x: number, y: number) => terrain.heightAt(x, y);
   /** Pitch for a vehicle at (x, y) facing `h`: nose up going uphill. */
-  const pitch = (x: number, y: number, h: number) => Math.atan(terrain.grade(x, y, h));
+  const pitch = (x: number, y: number, h: number, level = 0) => Math.atan(terrain.grade(x, y, h, level));
   const groundTex = groundTexture(rand);
   const roadLayers = createRoadLayers();
   scene.add(...roadLayers.objects);
@@ -222,12 +223,12 @@ export function createScene(
     bump(impact) {
       if (!opts.reducedMotion()) shake = Math.min(0.5, impact * 0.07);
     },
-    render(p, dt) {
+    render(p, dt, level = 0) {
       time += dt;
-      const gy = ground(p.x, p.y);
+      const gy = terrain.heightAt(p.x, p.y, level);
       keke.position.set(p.x, gy, -p.y);
       keke.rotation.y = p.h;
-      keke.rotation.z = pitch(p.x, p.y, p.h);
+      keke.rotation.z = pitch(p.x, p.y, p.h, level);
       const speed = Math.abs(p.v);
       kekeBody.rotation.x = -p.steer * Math.min(1, speed / 15) * 0.13;
 
@@ -237,9 +238,9 @@ export function createScene(
 
       world.npcs.forEach((n, i) => {
         const m = npcMeshes[i]!;
-        m.position.set(n.x, ground(n.x, n.y), -n.y);
+        m.position.set(n.x, terrain.heightAt(n.x, n.y, n.level), -n.y);
         m.rotation.y = n.h;
-        m.rotation.z = pitch(n.x, n.y, n.h);
+        m.rotation.z = pitch(n.x, n.y, n.h, n.level);
       });
 
       world.wardens.forEach((w, i) => {
@@ -277,7 +278,7 @@ export function createScene(
       }
       const lx = p.x + Math.cos(p.h) * 4;
       const ly = p.y + Math.sin(p.h) * 4;
-      camera.lookAt(lx, ground(lx, ly) + 1.3, -ly);
+      camera.lookAt(lx, terrain.heightAt(lx, ly, level) + 1.3, -ly);
 
       renderer.render(scene, camera);
       api.stats.calls = renderer.info.render.calls;

@@ -153,6 +153,200 @@ def seg_dist(px, py, a, b):
     return math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy))
 
 
+# R3b: a road on a bridge (OSM bridge=yes, layer >= 1) that passes over other roads is a flyover. Its deck rises
+# on ramps to clear the roads it crosses, and the ground roads running alongside it are moved out so they pass
+# beside its ramps. Keep FLY_MARGIN in step with src/world/flyovers.ts.
+FLY_CLEAR = 5.5  # metres the deck stands above the ground where it crosses roads
+FLY_GRADE = 0.07  # the ramps' steepest grade
+FLY_STEP = 10.0  # metres between the deck's points
+FLY_MARGIN = 1.6  # the deck's width past the road's edge (shoulder, drains, parapet)
+FLY_GAP = 0.8  # between the deck's edge and a ground road's edge
+FLY_CROSS = 30.0  # degrees: a road meeting the flyover at less than this runs alongside it, not under it
+FLY_LOW = 0.6  # metres: below this rise the ramp's foot is shared with the ground (keep in step with flyovers.ts)
+FLY_LEAD = 50.0  # metres before the ramp reaches FLY_LOW over which the ground roads alongside move out
+
+
+def _cross_t(a, b, c, d):
+    """Where segment a-b crosses segment c-d, as a fraction along a-b (None if it doesn't)."""
+    def cr(o, p, q):
+        return (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+    d1, d2, d3, d4 = cr(c, d, a), cr(c, d, b), cr(a, b, c), cr(a, b, d)
+    if (d1 > 0) != (d2 > 0) and (d3 > 0) != (d4 > 0):
+        return d1 / (d1 - d2)
+    return None
+
+
+def _angle(u, v):
+    """The angle between two directions, 0 to 90 degrees (direction of travel ignored)."""
+    a = abs(math.degrees(math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1])))
+    return min(a, 180 - a)
+
+
+def _densify(r, out_nodes, step, where=lambda a, b: True):
+    """Adds nodes along the road's segments (those `where` picks) so none is longer than `step`."""
+    ids = [r["p"][0]]
+    for i, j in zip(r["p"], r["p"][1:]):
+        a, b = out_nodes[i], out_nodes[j]
+        n = max(1, math.ceil(math.dist(a, b) / step)) if where(a, b) else 1
+        for k in range(1, n):
+            out_nodes.append([round(a[0] + (b[0] - a[0]) * k / n, 1), round(a[1] + (b[1] - a[1]) * k / n, 1)])
+            ids.append(len(out_nodes) - 1)
+        ids.append(j)
+    r["p"] = ids
+
+
+def _layer(t):
+    try:
+        return int(t.get("layer", "1"))
+    except ValueError:
+        return 1
+
+
+def raise_flyovers(roads, out_nodes):
+    """Marks each flyover's deck height ("rise", metres above the ground at each of its points) and moves the
+    ground roads alongside it out from under its ramps. Returns how many flyovers there are."""
+    def pts(r):
+        return [out_nodes[i] for i in r["p"]]
+
+    flyovers = []
+    for fi, f in enumerate(roads):
+        if not f.get("br"):
+            continue
+        own = set(f["p"])
+        P = pts(f)
+        cover = []
+        for gi, g in enumerate(roads):
+            if gi == fi or g.get("br") or own.intersection(g["p"]):
+                continue
+            Q = pts(g)
+            acc = 0.0
+            for a, b in zip(P, P[1:]):
+                L = math.dist(a, b)
+                for c, d in zip(Q, Q[1:]):
+                    t = _cross_t(a, b, c, d)
+                    if t is None:
+                        continue
+                    ang = _angle((b[0] - a[0], b[1] - a[1]), (d[0] - c[0], d[1] - c[1]))
+                    if ang < FLY_CROSS:
+                        continue
+                    r = math.radians(ang)
+                    half = g["w"] / 2 / math.sin(r) + f["w"] / 2 / math.tan(r) + 2.0
+                    cover.append((acc + t * L, half))
+                acc += L
+        if cover:
+            flyovers.append((fi, cover))
+    for fi, cover in flyovers:
+        f = roads[fi]
+        _densify(f, out_nodes, FLY_STEP)
+        P = pts(f)
+        S = [0.0]
+        for a, b in zip(P, P[1:]):
+            S.append(S[-1] + math.dist(a, b))
+        lo = min(s - h for s, h in cover)
+        hi = max(s + h for s, h in cover)
+        ramp = 1.5 * FLY_CLEAR / FLY_GRADE
+        left = min(ramp, max(10.0, lo - 5.0))
+        right = min(ramp, max(10.0, S[-1] - hi - 5.0))
+
+        def rise(s):
+            if lo <= s <= hi:
+                return FLY_CLEAR
+            t = (s - (lo - left)) / left if s < lo else ((hi + right) - s) / right
+            t = max(0.0, min(1.0, t))
+            return FLY_CLEAR * t * t * (3 - 2 * t)
+        f["rise"] = [round(rise(s), 2) for s in S]
+
+    decks = []
+    for fi, _ in flyovers:
+        f = roads[fi]
+        P = pts(f)
+        S = [0.0]
+        for a, b in zip(P, P[1:]):
+            S.append(S[-1] + math.dist(a, b))
+        decks.append((f, P, S))
+    if not decks:
+        return 0
+    # The two halves of a dual flyover share one deck: each point takes the higher of the two rises there.
+    raw = [list(f["rise"]) for f, _, _ in decks]
+    for k, (f, P, S) in enumerate(decks):
+        for j, p in enumerate(P):
+            for m, (g, Q, _) in enumerate(decks):
+                if m == k:
+                    continue
+                d, q = min((seg_dist(p[0], p[1], a, b), i) for i, (a, b) in enumerate(zip(Q, Q[1:])))
+                if d < 12.0:
+                    a, b = Q[q], Q[q + 1]
+                    L2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 or 1.0
+                    t = max(0.0, min(1.0, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / L2))
+                    f["rise"][j] = max(f["rise"][j], round(raw[m][q] + (raw[m][q + 1] - raw[m][q]) * t, 2))
+    # How far the ground roads alongside have moved out, by distance along each flyover: fully out wherever
+    # the ramp stands FLY_LOW or more above the ground, easing in over FLY_LEAD metres before that.
+    ease = []
+    for f, P, S in decks:
+        up = [s for s, h in zip(S, f["rise"]) if h >= FLY_LOW]
+        ease.append((up[0], up[-1]))
+
+    def nearest(x, y):
+        """Per deck: (distance, foot point, unit direction, rise there)."""
+        out = []
+        for f, P, S in decks:
+            best = None
+            for k in range(1, len(P)):
+                a, b = P[k - 1], P[k]
+                dx, dy = b[0] - a[0], b[1] - a[1]
+                L2 = dx * dx + dy * dy or 1.0
+                t = max(0.0, min(1.0, ((x - a[0]) * dx + (y - a[1]) * dy) / L2))
+                fx, fy = a[0] + t * dx, a[1] + t * dy
+                d = math.hypot(x - fx, y - fy)
+                if best is None or d < best[0]:
+                    L = math.sqrt(L2)
+                    s = S[k - 1] + L * t
+                    lo, hi = ease[len(out)]
+                    e = max(0.0, min(1.0, min(s - (lo - FLY_LEAD), (hi + FLY_LEAD) - s) / FLY_LEAD))
+                    best = (d, (fx, fy), (dx / L, dy / L), e * e * (3 - 2 * e), f)
+            out.append(best)
+        return sorted(out, key=lambda q: q[0])
+
+    fly_nodes = {i for f, _, _ in decks for i in f["p"]}
+    ring_nodes = {i for r in roads if r.get("rb") for i in r["p"]}
+    reach = max(f["w"] for f, _, _ in decks) + FLY_MARGIN + 14.0 + 10.0
+    for g in roads:
+        if g.get("br") or g.get("rb"):
+            continue
+        _densify(g, out_nodes, 8.0, lambda a, b: min(nearest((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)[0][0],
+                                                     nearest(*a)[0][0], nearest(*b)[0][0]) < reach)
+        moves = []
+        for k, ni in enumerate(g["p"]):
+            if ni in fly_nodes or ni in ring_nodes:
+                continue
+            x, y = out_nodes[ni]
+            near = nearest(x, y)
+            d, foot, u, h, f = near[0]
+            if h < 0.01 or d > reach:
+                continue
+            a = out_nodes[g["p"][max(0, k - 1)]]
+            b = out_nodes[g["p"][min(len(g["p"]) - 1, k + 1)]]
+            if _angle((b[0] - a[0], b[1] - a[1]), u) > 40:
+                continue
+            # The middle of the flyover here: both halves of a dual one.
+            group = [q for q in near if math.dist(q[1], foot) < 10.0]
+            cx = sum(q[1][0] for q in group) / len(group)
+            cy = sum(q[1][1] for q in group) / len(group)
+            spread = max(math.dist(q[1], foot) for q in group)
+            nx, ny = -u[1], u[0]
+            need = spread / 2 + f["w"] / 2 + FLY_MARGIN + g["w"] / 2 + FLY_GAP
+            moves.append((ni, cx, cy, nx, ny, (x - cx) * nx + (y - cy) * ny, need * h))
+        if not moves:
+            continue
+        # A road keeps to one side of the flyover (the side it is mostly on), so it can't zigzag under it.
+        side = 1.0 if sum(m[5] for m in moves) >= 0 else -1.0
+        for ni, cx, cy, nx, ny, off, want in moves:
+            if off * side >= want:
+                continue
+            out_nodes[ni] = [round(cx + nx * side * want, 1), round(cy + ny * side * want, 1)]
+    return len(decks)
+
+
 def road_dist(r, out_nodes, x, y):
     pts = [out_nodes[i] for i in r["p"]]
     return min(seg_dist(x, y, a, b) for a, b in zip(pts, pts[1:]))
@@ -932,7 +1126,7 @@ def place_potholes(out_nodes, roads, roundabouts, junctions):
     rnd = random.Random(POTHOLE_SEED)
     out = []
     for r in roads:
-        if r.get("rb"):
+        if r.get("rb") or r.get("rise"):
             continue
         every = POTHOLE_EVERY_MAJOR if r["w"] >= 10 else POTHOLE_EVERY_MINOR
         pts = [out_nodes[i] for i in r["p"]]
@@ -1149,6 +1343,7 @@ def main(src, dst, overrides_path=None):
                 "p": [idx(n) for n in p],
                 **({"rb": 1} if is_rb else {}),
                 **({"ow": 1} if t.get("oneway") == "yes" else {}),
+                **({"br": 1} if t.get("bridge", "no") != "no" and _layer(t) >= 1 else {}),
             })
         if is_rb and ids:
             pts = [proj(nodes[n]) for n in ids]
@@ -1156,6 +1351,8 @@ def main(src, dst, overrides_path=None):
             cy = sum(p[1] for p in pts) / len(pts)
             r = sum(math.hypot(p[0] - cx, p[1] - cy) for p in pts) / len(pts)
             roundabouts.append({"x": round(cx, 1), "y": round(cy, 1), "r": round(r, 1), "ids": set(ids)})
+
+    flyover_count = raise_flyovers(roads, out_nodes)
 
     name_report = None
     if overrides_path:
@@ -1467,7 +1664,7 @@ def main(src, dst, overrides_path=None):
           f" canopies={len(canopies)} (cleared {cleared}) stalls={len(stalls)}"
           + (f" junctions={len(junctions)} potholes={pothole_count}"
              f" terrain={zone['terrain']['cols']}x{zone['terrain']['rows']}"
-             f" relief={relief} m"
+             f" relief={relief} m flyovers={flyover_count}"
              + (f" cover={zone['cover']['cols']}x{zone['cover']['rows']}" if "cover" in zone else "")
              if junctions is not None else ""))
     if tile_count:

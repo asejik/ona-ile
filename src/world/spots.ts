@@ -4,6 +4,7 @@
  *  - a kerb point just off the road edge, where the passenger stands;
  *  - a stop point inside the road near that kerb, where the keke pulls over.
  */
+import { FLY_MARGIN } from './flyovers';
 import type { RoadNetwork } from './roads';
 import type { Zone } from './zone';
 
@@ -53,7 +54,12 @@ export function placeAtKerb(
         const kerbY = by + ry * (hw + 1.3);
         const stopX = bx + rx * Math.max(0.5, hw - 1.6);
         const stopY = by + ry * Math.max(0.5, hw - 1.6);
-        if (roads.nearest(kerbX, kerbY).dist > 0.3 && roads.nearest(stopX, stopY).dist < -0.3) {
+        // R3b: on the ground, and well clear of a flyover's deck (never on it or under it).
+        if (
+          roads.nearest(kerbX, kerbY).dist > 0.3 &&
+          roads.nearest(stopX, stopY, 0).dist < -0.3 &&
+          roads.nearest(stopX, stopY, 1).dist > FLY_MARGIN + STOP_RADIUS
+        ) {
           const heading = side === 1 ? Math.atan2(uy, ux) : Math.atan2(-uy, -ux);
           return { stopX, stopY, kerbX, kerbY, heading };
         }

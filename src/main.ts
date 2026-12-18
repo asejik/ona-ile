@@ -27,6 +27,7 @@ import { createSwipe, STEER_GAIN } from './ui/swipe';
 import { stackHud } from './ui/hudlayout';
 import { createTracker } from './ui/tracker';
 import { Obstacles, areaPolygons, type CollisionResult } from './world/collision';
+import { Flyovers, LevelTracker } from './world/flyovers';
 import { furnishTile, type Furnished } from './world/furnish';
 import { roundaboutIslands, seededRandom, type Tree } from './world/props';
 import { Channels, findBridges, riverObstacles } from './world/rivers';
@@ -44,6 +45,7 @@ import {
   buildIslands,
   buildRiverTile,
   buildBridgeTile,
+  buildFlyoverTile,
   buildRoadTile,
   roadsByTile,
 } from './render/world';
@@ -69,6 +71,8 @@ interface DebugHandle {
   wardens?: { name: string; phase: 'go' | 'stop' }[];
   /** Ground height at a point (M4c), for tests. */
   groundAt?: (x: number, y: number) => number;
+  /** R3b: 1 while the keke is up on a flyover's deck. */
+  level?: number;
   /** Potholes in the world (REAL-5): [x, y, radius, deep], for tests. */
   potholes?: [number, number, number, 0 | 1][];
   /** 'pending' until the remote switch and the player's choice have been checked. */
@@ -141,14 +145,24 @@ async function boot(): Promise<void> {
   // R3a: the rivers are cut into the ground, and the roads cross them on bridges.
   const terrain = new Terrain(zone.terrain ?? zone.terrainGrid, tiles.size, new Channels(zone.rivers));
   terrain.setBridges(findBridges(zone, (x, y) => terrain.cutAt(x, y)));
+  // R3b: the flyovers' decks stand on ramps and pillars, a level above the ground; the keke knows its level.
+  const flyovers = new Flyovers(zone);
+  terrain.setFlyovers(flyovers);
+  const level = new LevelTracker(flyovers);
   const roadTiles = roadsByTile(zone, tiles.size);
   let potholesRef: Potholes | null = null;
   let potholesChanged = false;
   // Map C1: footprints, walls and landmarks of the tiles with data (and the roundabout islands) ...
-  const solid = new Obstacles(zone, riverObstacles(zone, terrain.bridges, KEKE.radius));
+  const solid = new Obstacles(zone, [
+    ...riverObstacles(zone, terrain.bridges, KEKE.radius),
+    ...flyovers.ground,
+  ]);
+  // On a flyover's deck only its parapets are in the way.
+  const deckSolid = new Obstacles({ roundabouts: [] }, flyovers.deck);
   // ... and the kiosks and sign poles of the furnished tiles, kept apart so props never depend on each other.
   const props = new Obstacles({ roundabouts: [] });
   const collide = (x: number, y: number, r: number): CollisionResult => {
+    if (level.level === 1) return deckSolid.collide(x, y, r);
     const a = solid.collide(x, y, r);
     const b = props.collide(a.x, a.y, r);
     return b.hit ? b : { ...a, x: b.x, y: b.y };
@@ -230,6 +244,7 @@ async function boot(): Promise<void> {
     const ground = buildGroundTile(zone.terrainGrid, heights, cover, sceneRef.groundTexture, c, r, s);
     const rivers = buildRiverTile(zone.rivers, terrain, c, r, s);
     const bridges = buildBridgeTile(terrain.bridges, terrain, c, r, s);
+    const decks = buildFlyoverTile(flyovers, zone, terrain, c, r, s);
     const roadLayers = buildRoadTile(
       zone,
       roads,
@@ -246,6 +261,7 @@ async function boot(): Promise<void> {
         ...(ground ? [ground] : []),
         ...(rivers ? [rivers] : []),
         ...(bridges ? [bridges] : []),
+        ...(decks ? [decks] : []),
         ...buildIslands(
           islands.filter((i) => inTile(i.x, i.y)),
           terrain,
@@ -399,6 +415,7 @@ async function boot(): Promise<void> {
     rand,
     workshop,
     challenges,
+    level: () => level.level,
     flash: () => {
       sound.shutter();
       // A paper-coloured flash; softer and shorter with reduced motion (DESIGN A-7).
@@ -460,18 +477,18 @@ async function boot(): Promise<void> {
 
   // Buildings, kiosks and islands first, then the other vehicles.
   const env = {
-    roadDist: (x: number, y: number) => roads.nearest(x, y).dist,
+    roadDist: (x: number, y: number) => roads.nearest(x, y, level.level).dist,
     collide: (x: number, y: number, r: number) => {
       const c = collide(x, y, r);
       const pos = { x: c.x, y: c.y };
-      if (pushOutOfTraffic(pos, r, Math.abs(player.v), npcs) > 0) {
+      if (pushOutOfTraffic(pos, r, Math.abs(player.v), npcs, level.level) > 0) {
         const d = Math.hypot(pos.x - c.x, pos.y - c.y) || 1;
         return { x: pos.x, y: pos.y, hit: true, nx: (pos.x - c.x) / d, ny: (pos.y - c.y) / d };
       }
       return c;
     },
     bounds: zone.bounds,
-    grade: (x: number, y: number, h: number) => terrain.grade(x, y, h),
+    grade: (x: number, y: number, h: number) => terrain.grade(x, y, h, level.level),
   };
 
   const setPaused = (on: boolean) => {
@@ -589,6 +606,7 @@ async function boot(): Promise<void> {
     // Until the ground under the keke has loaded, the world waits (after a teleport, or a very slow network).
     if (!paused() && groundReady()) {
       const step = stepVehicle(player, ride.held ? stalled : input, dt, env, ride.wear);
+      const up = level.update(player.x, player.y);
       if (step.impact > 2.2 && time - lastBump > 0.45) {
         lastBump = time;
         sound.thud();
@@ -596,7 +614,8 @@ async function boot(): Promise<void> {
         ride.bump(step.impact);
       }
       if (wasOnRoad && !step.onRoad) ride.kerb(Math.abs(player.v));
-      const hole = potholes.step(player.x, player.y, Math.abs(player.v));
+      // The potholes and wardens are on the ground: up on a flyover the keke passes over them.
+      const hole = up ? null : potholes.step(player.x, player.y, Math.abs(player.v));
       if (hole) {
         player.v *= hole.slow;
         sound.thud();
@@ -609,14 +628,14 @@ async function boot(): Promise<void> {
         const d = Math.hypot(player.x - w.x, player.y - w.y);
         if (w.phase === 'stop' && d < 90) sound.whistle(0.07 * Math.max(0.2, 1 - d / 90));
       }
-      ride.wardenEvents(wardenRules(wardens, changed, player, Math.abs(player.v), dt));
-      stepTraffic(npcs, roads, zone.nodes, player, wardens, dt, rand);
+      ride.wardenEvents(wardenRules(up ? [] : wardens, changed, player, Math.abs(player.v), dt));
+      stepTraffic(npcs, roads, zone.nodes, { x: player.x, y: player.y, level: up }, wardens, dt, rand);
       ride.update(dt, player, step.onRoad);
     }
     const still = paused();
     sound.engine(still ? 0 : Math.abs(player.v), still ? 0 : input.gas - input.brake);
-    markers.update(player, time);
-    scene.render(player, dt);
+    markers.update(player, time, level.level);
+    scene.render(player, dt, level.level);
     minimap.draw(player, wardens, dt, liveMarks());
     hudTimer -= realDt;
     if (hudTimer <= 0) {
@@ -627,7 +646,7 @@ async function boot(): Promise<void> {
       dmgFill.style.transform = `scaleX(${dmg / 100})`;
       dmgEl.classList.toggle('hi', dmg > 50);
       dmgEl.setAttribute('aria-valuenow', `${dmg}`);
-      const name = roads.roadNameAt(player.x, player.y);
+      const name = roads.roadNameAt(player.x, player.y, level.level);
       streetEl.textContent = name;
       streetEl.hidden = name === '';
       window.__ona.road = name;
@@ -654,6 +673,8 @@ async function boot(): Promise<void> {
     configurable: true,
     get: () => ({ loaded: streamer.loadedCount, furnished: streamer.furnishedCount, queued: meshQueue.size }),
   });
+  // R3b: the keke's level (1 up on a flyover's deck), for tests.
+  Object.defineProperty(window.__ona, 'level', { configurable: true, get: () => level.level });
   // Map C2a: the potholes of the tiles with data, and the junctions of the furnished tiles, for tests.
   Object.defineProperty(window.__ona, 'potholes', { configurable: true, get: () => potholes.list });
   Object.defineProperty(window.__ona, 'junctions', {

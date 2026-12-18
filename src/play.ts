@@ -74,7 +74,7 @@ import type { TrackerState } from './ui/tracker';
 import type { ChallengePlace } from './world/challenges';
 import type { RoadNetwork } from './world/roads';
 import { routeFrom, type Route } from './world/routing';
-import { atSpot, type Spot } from './world/spots';
+import { atSpot as atStop, type Spot } from './world/spots';
 import type { Zone } from './world/zone';
 
 /** Photos can be taken within this distance of a notebook place. */
@@ -125,9 +125,13 @@ export interface RideDeps {
   workshop: Spot | null;
   /** Timed challenges (TIME-1): their boards and finishes. */
   challenges: ChallengePlace[];
+  /** R3b: 1 while the keke is up on a flyover's deck. */
+  level?: () => number;
 }
 
 export function createRideLoop(d: RideDeps): RideLoop {
+  /** At a stop: stopped there, on the ground (R3b: not passing over it on a flyover's deck). */
+  const atSpot = (s: Spot, x: number, y: number, speed: number) => !d.level?.() && atStop(s, x, y, speed);
   const pages = d.zone.notebook.length;
   let state: GameState = d.saves.load() ?? newGame(pages);
   let trip: Trip | null = null;
@@ -477,7 +481,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
     }
     routeTimer -= dt;
     if (routeTimer <= 0 || !route) {
-      route = routeFrom(run.place.tree, d.roads, d.zone.nodes, player.x, player.y);
+      route = routeFrom(run.place.tree, d.roads, d.zone.nodes, player.x, player.y, d.level?.());
       routeTimer = 0.25;
     }
     d.markers.setArrowTarget(pointAlong(route, 18));
@@ -576,7 +580,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
         }
         routeTimer -= dt;
         if (routeTimer <= 0 || !route) {
-          route = routeFrom(trip.tree, d.roads, d.zone.nodes, player.x, player.y);
+          route = routeFrom(trip.tree, d.roads, d.zone.nodes, player.x, player.y, d.level?.());
           routeTimer = 0.25;
         }
         d.markers.setArrowTarget(pointAlong(route, 18));

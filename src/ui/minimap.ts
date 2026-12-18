@@ -51,11 +51,12 @@ export function createMinimap(
   const X = (x: number) => (x - X0) * PPM;
   const Y = (y: number) => (Y1 - y) * PPM;
   /** Roads and roundabout islands, drawn over the buildings. */
-  const drawRoads = () => {
-    g.lineCap = 'round';
-    g.lineJoin = 'round';
+  /** R3b: flyovers go over the roads and islands below them. */
+  const below = zone.roads.filter((r) => !r.rise);
+  const above = zone.roads.filter((r) => r.rise);
+  const strokeRoads = (list: typeof zone.roads) => {
     for (const pass of [0, 1]) {
-      for (const r of zone.roads) {
+      for (const r of list) {
         g.strokeStyle = pass ? (r.w >= 10 ? '#3F3B37' : '#5D564F') : '#2A2622';
         g.lineWidth = (r.w + (pass ? 0 : 2.4)) * PPM;
         g.beginPath();
@@ -67,6 +68,11 @@ export function createMinimap(
         g.stroke();
       }
     }
+  };
+  const drawRoads = () => {
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    strokeRoads(below);
     g.fillStyle = '#6F8F3A';
     for (const r of islands) {
       g.beginPath();
@@ -74,6 +80,7 @@ export function createMinimap(
       g.closePath();
       g.fill();
     }
+    strokeRoads(above);
   };
   g.fillStyle = '#C79466';
   g.fillRect(0, 0, map.width, map.height);

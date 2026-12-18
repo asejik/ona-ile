@@ -118,19 +118,23 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
 
     g.lineCap = 'round';
     g.lineJoin = 'round';
-    for (const pass of [0, 1]) {
-      for (const r of zone.roads) {
-        g.strokeStyle = pass ? (r.w >= 10 ? '#3F3B37' : '#5D564F') : '#2A2622';
-        g.lineWidth = Math.max(pass ? 1.5 * dpr : 2.5 * dpr, (r.w + (pass ? 0 : 2.4)) * k);
-        g.beginPath();
-        r.p.forEach((n, j) => {
-          const [x, y] = zone.nodes[n]!;
-          if (j === 0) g.moveTo(X(x), Y(y));
-          else g.lineTo(X(x), Y(y));
-        });
-        g.stroke();
+    const strokeRoads = (above: boolean) => {
+      for (const pass of [0, 1]) {
+        for (const r of zone.roads) {
+          if (!r.rise === above) continue;
+          g.strokeStyle = pass ? (r.w >= 10 ? '#3F3B37' : '#5D564F') : '#2A2622';
+          g.lineWidth = Math.max(pass ? 1.5 * dpr : 2.5 * dpr, (r.w + (pass ? 0 : 2.4)) * k);
+          g.beginPath();
+          r.p.forEach((n, j) => {
+            const [x, y] = zone.nodes[n]!;
+            if (j === 0) g.moveTo(X(x), Y(y));
+            else g.lineTo(X(x), Y(y));
+          });
+          g.stroke();
+        }
       }
-    }
+    };
+    strokeRoads(false);
     g.fillStyle = '#6F8F3A';
     for (const r of islands) {
       g.beginPath();
@@ -140,6 +144,8 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
       g.closePath();
       g.fill();
     }
+    // R3b: flyovers go over the roads and islands below them.
+    strokeRoads(true);
 
     // Markers first claim their space, so road names flow around them.
     const placed: Box[] = [];

@@ -29,6 +29,8 @@ export interface Npc {
   /** Seconds spent stopped; after 7 s the vehicle "ghosts" through for 2.5 s to clear jams. */
   stuck: number;
   ghost: number;
+  /** R3b: 1 on a flyover's deck, 0 on the ground; vehicles on different levels pass each other. */
+  level: 0 | 1;
 }
 
 export function createTraffic(roads: RoadNetwork, nodes: Vec2[], rand: () => number, count: number): Npc[] {
@@ -60,6 +62,7 @@ export function createTraffic(roads: RoadNetwork, nodes: Vec2[], rand: () => num
       h: 0,
       stuck: 0,
       ghost: 0,
+      level: e.lift,
     });
   }
   return out;
@@ -76,7 +79,7 @@ export function stepTraffic(
   npcs: Npc[],
   roads: RoadNetwork,
   nodes: Vec2[],
-  player: { x: number; y: number },
+  player: { x: number; y: number; level?: number },
   wardens: Warden[],
   dt: number,
   rand: () => number,
@@ -121,6 +124,7 @@ export function stepTraffic(
       n.b = next.to;
       n.len = next.len;
       n.w = next.w;
+      n.level = next.lift;
     }
 
     const [ax, ay] = nodes[n.a]!;
@@ -144,23 +148,25 @@ function blockedAhead(
   n: Npc,
   fx: number,
   fy: number,
-  player: { x: number; y: number },
+  player: { x: number; y: number; level?: number },
   npcs: Npc[],
   wardens: Warden[],
 ): boolean {
   const px = player.x - n.x;
   const py = player.y - n.y;
   const along = px * fx + py * fy;
-  if (along > 0 && along < 9 && Math.abs(-px * fy + py * fx) < 2.8) return true;
+  if ((player.level ?? 0) === n.level && along > 0 && along < 9 && Math.abs(-px * fy + py * fx) < 2.8)
+    return true;
   for (const m of npcs) {
-    if (m === n) continue;
+    if (m === n || m.level !== n.level) continue;
     const ex = m.x - n.x;
     const ey = m.y - n.y;
     const a2 = ex * fx + ey * fy;
     const sameWay = Math.cos(m.h) * fx + Math.sin(m.h) * fy > 0.2;
     if (a2 > 0 && a2 < 7.5 && Math.abs(-ex * fy + ey * fx) < 2.2 && sameWay) return true;
   }
-  for (const w of wardens) {
+  // Wardens stand on the ground: traffic on a flyover's deck goes over them.
+  for (const w of n.level ? [] : wardens) {
     if (w.phase !== 'stop') continue;
     const tx = w.x - n.x;
     const ty = w.y - n.y;
@@ -171,17 +177,19 @@ function blockedAhead(
 }
 
 /**
- * Pushes a circle (the player's keke) out of any NPC it overlaps. Returns the impact speed used for
- * bumps (player speed plus half the other vehicle's), or 0 when nothing was hit.
+ * Pushes a circle (the player's keke) out of any NPC it overlaps on its `level`. Returns the impact speed
+ * used for bumps (player speed plus half the other vehicle's), or 0 when nothing was hit.
  */
 export function pushOutOfTraffic(
   pos: { x: number; y: number },
   r: number,
   speed: number,
   npcs: Npc[],
+  level = 0,
 ): number {
   let impact = 0;
   for (const n of npcs) {
+    if (n.level !== level) continue;
     const dx = pos.x - n.x;
     const dy = pos.y - n.y;
     const d = Math.hypot(dx, dy);
