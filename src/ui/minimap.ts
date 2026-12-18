@@ -70,7 +70,8 @@ export function createMinimap(
     g.fillStyle = '#6F8F3A';
     for (const r of islands) {
       g.beginPath();
-      g.arc(X(r.x), Y(r.y), r.island * PPM, 0, Math.PI * 2);
+      for (let k = 0; k < r.poly.length; k += 2) g.lineTo(X(r.poly[k]!), Y(r.poly[k + 1]!));
+      g.closePath();
       g.fill();
     }
   };

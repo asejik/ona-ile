@@ -134,7 +134,10 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
     g.fillStyle = '#6F8F3A';
     for (const r of islands) {
       g.beginPath();
-      g.arc(X(r.x), Y(r.y), Math.max(2 * dpr, r.island * k), 0, Math.PI * 2);
+      // Zoomed far out an island is a dot; close in it has its real shape (R2).
+      if (r.island * k < 2 * dpr) g.arc(X(r.x), Y(r.y), 2 * dpr, 0, Math.PI * 2);
+      else for (let p = 0; p < r.poly.length; p += 2) g.lineTo(X(r.poly[p]!), Y(r.poly[p + 1]!));
+      g.closePath();
       g.fill();
     }
 

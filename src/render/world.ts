@@ -3,7 +3,7 @@
  * Ported from prototype v0.1. Everything is merged into a few large meshes to keep draw calls low.
  */
 import * as THREE from 'three';
-import type { Island, Kiosk, Tree } from '../world/props';
+import { offsetPolygon, type Island, type Kiosk, type Tree } from '../world/props';
 import { KIOSK_COLOURS, TREE_GREENS } from '../world/props';
 import type { RoadNetwork } from '../world/roads';
 import type { Terrain } from '../world/terrain';
@@ -390,18 +390,22 @@ export function buildRoadTile(
     const n = pts.length;
     const L: Pt[] = [];
     const R: Pt[] = [];
+    // R2: a closed road (a roundabout's ring) is mitred where its ends meet too, so the seam leaves no notch.
+    const closed = n > 3 && pts[0]![0] === pts[n - 1]![0] && pts[0]![1] === pts[n - 1]![1];
     for (let i = 0; i < n; i++) {
       const p = pts[i]!;
+      const before = i > 0 ? i - 1 : closed ? n - 2 : -1;
+      const after = i < n - 1 ? i + 1 : closed ? 1 : -1;
       let nx = 0;
       let ny = 0;
-      if (i > 0) {
-        const q = pts[i - 1]!;
+      if (before >= 0) {
+        const q = pts[before]!;
         const l = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1;
         nx += -(p[1] - q[1]) / l;
         ny += (p[0] - q[0]) / l;
       }
-      if (i < n - 1) {
-        const q = pts[i + 1]!;
+      if (after >= 0) {
+        const q = pts[after]!;
         const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
         nx += -(q[1] - p[1]) / l;
         ny += (q[0] - p[0]) / l;
@@ -410,8 +414,8 @@ export function buildRoadTile(
       nx /= l;
       ny /= l;
       let m = 1;
-      if (i > 0 && i < n - 1) {
-        const q = pts[i + 1]!;
+      if (before >= 0 && after >= 0) {
+        const q = pts[after]!;
         const ll = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
         m = 1 / Math.max(0.55, (-(q[1] - p[1]) / ll) * nx + ((q[0] - p[0]) / ll) * ny);
       }
@@ -1235,10 +1239,24 @@ export function buildIslands(islands: Island[], terrain: Terrain): THREE.Object3
   };
   const kerbMat = islandMats.kerb;
   const grassMat = islandMats.grass;
+  /** The outline as a prism from `base` up `height`, around the island's centre (R2: real shapes, ovals too). */
+  const prism = (poly: readonly number[], cx: number, cy: number, base: number, height: number) => {
+    const shape = new THREE.Shape();
+    for (let k = 0; k < poly.length; k += 2) {
+      const x = poly[k]! - cx;
+      const y = poly[k + 1]! - cy;
+      if (k === 0) shape.moveTo(x, y);
+      else shape.lineTo(x, y);
+    }
+    // Shape (x, y) to the world's (x, up, -y); the depth goes up.
+    return new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false })
+      .rotateX(-Math.PI / 2)
+      .translate(0, base, 0);
+  };
   return islands.flatMap((r) => {
     // Tilted to the ground's slope, and reaching down into it so no edge floats.
-    const kerbG = new THREE.CylinderGeometry(r.island + 0.35, r.island + 0.35, 1.8, 28).translate(0, -0.6, 0);
-    const grassG = new THREE.CylinderGeometry(r.island, r.island, 1.92, 28).translate(0, -0.54, 0);
+    const kerbG = prism(offsetPolygon(r.poly, 0.35), r.x, r.y, -1.5, 1.8);
+    const grassG = prism(r.poly, r.x, r.y, -1.5, 1.92);
     const kerb = new THREE.Mesh(kerbG, kerbMat);
     const grass = new THREE.Mesh(grassG, grassMat);
     const [nx, ny, nz] = terrain.normal(r.x, r.y);

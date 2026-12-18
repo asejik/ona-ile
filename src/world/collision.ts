@@ -1,5 +1,5 @@
 import { boxCorners, canopyParts } from './landmarks';
-import { circlePolygon, roundaboutIslands } from './props';
+import { roundaboutIslands } from './props';
 import { clamp } from './roads';
 import type { Zone, ZoneArea } from './zone';
 
@@ -52,7 +52,10 @@ export class Obstacles {
   private readonly groups = new Map<string, Obstacle[]>();
   private stamp = 1;
 
-  constructor(zone: Pick<Zone, 'roundabouts'> & Partial<ZoneArea>, extra: number[][] = []) {
+  constructor(
+    zone: Pick<Zone, 'roundabouts'> & Partial<Pick<Zone, 'roads' | 'nodes'>> & Partial<ZoneArea>,
+    extra: number[][] = [],
+  ) {
     this.addGroup('', [
       ...areaPolygons({
         buildings: zone.buildings ?? [],
@@ -61,7 +64,7 @@ export class Obstacles {
         stalls: zone.stalls ?? [],
       }),
       ...extra,
-      ...roundaboutIslands(zone).map((r) => circlePolygon(r.x, r.y, r.island)),
+      ...roundaboutIslands(zone).map((r) => r.poly),
     ]);
   }
 
