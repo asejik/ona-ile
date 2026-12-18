@@ -46,10 +46,28 @@ export function placeChallenges(
     const from = zone.spots.find((s) => s.name === c.from);
     const to = zone.spots.find((s) => s.name === c.to);
     if (!from || !to) continue;
-    const start = kerbNear(zone, roads, `${c.from} to ${c.to}`, from, START_AIM, taken, START_CLEAR, blocked);
     const finish = kerbNear(zone, roads, c.to, to, 0, avoid, FINISH_CLEAR);
-    if (!start || !finish) continue;
+    if (!finish) continue;
     const tree = routeTree(roads, finish.node);
+    // R5: routes keep to one-way roads, so a board beside the half heading away from the finish starts with a
+    // U-turn. Count the extra metres against it, so the board stands on the side of the road that heads there.
+    const free = routeTree(roads, finish.node, false);
+    const uTurn = (i: number) => {
+      const extra = tree.cost[i]! - free.dist[i]!;
+      return Number.isFinite(extra) ? extra : 1e6;
+    };
+    const start = kerbNear(
+      zone,
+      roads,
+      `${c.from} to ${c.to}`,
+      from,
+      START_AIM,
+      taken,
+      START_CLEAR,
+      blocked,
+      uTurn,
+    );
+    if (!start) continue;
     const d = tree.dist[start.node]!;
     if (!Number.isFinite(d)) continue;
     taken.push(start);

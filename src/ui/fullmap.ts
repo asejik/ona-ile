@@ -4,8 +4,8 @@
  * to zoom, buttons for both, Esc or the close button to leave. It redraws only when something changes.
  */
 import type { Island } from '../world/props';
-import type { Zone, ZoneArea } from '../world/zone';
-import { drawMark, drawRoadLabel, labelSpots, token, type Box, type MapMark } from './mapdraw';
+import type { Vec2, Zone, ZoneArea } from '../world/zone';
+import { drawMark, drawRoadLabel, labelSpots, strokeRoute, token, type Box, type MapMark } from './mapdraw';
 
 /** CSS pixels per game metre. */
 const MIN_SCALE = 0.25;
@@ -28,6 +28,8 @@ export interface FullMapDeps {
   islands: Island[];
   player(): { x: number; y: number; h: number };
   marks(): MapMark[];
+  /** R5: the way by road from the keke to where it is going, or null. */
+  route(): readonly Vec2[] | null;
   /** Map C1: the tiles with data now; buildings are drawn from these. */
   areas(): Iterable<[string, ZoneArea]>;
   /** Asks for the tiles covering this part of the map (they arrive through areas() and changed()). */
@@ -146,6 +148,13 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
     }
     // R3b: flyovers go over the roads and islands below them.
     strokeRoads(true);
+    // R5: the way by road from the keke, over the roads and under the markers.
+    strokeRoute(
+      g,
+      (d.route() ?? []).map(([x, y]) => [X(x), Y(y)] as const),
+      5 * dpr,
+      2 * dpr,
+    );
 
     // Markers first claim their space, so road names flow around them.
     const placed: Box[] = [];

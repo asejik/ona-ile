@@ -83,12 +83,14 @@ export function kerbNear(
   avoid: { stopX: number; stopY: number }[],
   clear: number,
   blocked: (x: number, y: number) => boolean = () => false,
+  /** Extra metres counted against a node, e.g. a U-turn before the way ahead (R5). */
+  penalty: (node: number) => number = () => 0,
 ): Spot | null {
   const candidates = roads.mainNodes
     .filter((i) => roads.nodeWidth[i]! >= 6)
     .map((i) => {
       const [x, y] = zone.nodes[i]!;
-      return { i, miss: Math.abs(Math.hypot(x - home.x, y - home.y) - aim) };
+      return { i, miss: Math.abs(Math.hypot(x - home.x, y - home.y) - aim) + penalty(i) };
     })
     .sort((a, b) => a.miss - b.miss);
   for (const { i } of candidates) {
