@@ -27,7 +27,8 @@ export interface Markers {
   setWorkshop(spot: Spot | null): void;
   /** Timed challenge boards (TIME-1): a yellow stopwatch board on the kerb and a yellow ring to stop in. */
   setChallenges(starts: Spot[]): void;
-  update(player: { x: number; y: number }, time: number): void;
+  /** `level`: 1 when the keke is up on a flyover's deck (R3b). */
+  update(player: { x: number; y: number }, time: number, level?: number): void;
 }
 
 function sprite(draw: (g: CanvasRenderingContext2D) => void): THREE.SpriteMaterial {
@@ -340,7 +341,7 @@ export function createMarkers(scene: THREE.Scene, keke: THREE.Group, terrain: Te
         boardSigns.push({ sprite: sign, x: s.kerbX, y: s.kerbY });
       }
     },
-    update(player, time) {
+    update(player, time, level = 0) {
       const pulse = 1 + Math.sin(time * 4) * 0.06;
       for (const w of waiting.values()) {
         w.ring.scale.set(pulse, 1, pulse);
@@ -358,7 +359,7 @@ export function createMarkers(scene: THREE.Scene, keke: THREE.Group, terrain: Te
       });
       if (arrowTarget) {
         const a = Math.atan2(arrowTarget.y - player.y, arrowTarget.x - player.x);
-        arrow.position.set(player.x, ground(player.x, player.y) + 3.3, -player.y);
+        arrow.position.set(player.x, terrain.heightAt(player.x, player.y, level) + 3.3, -player.y);
         arrow.rotation.y = a - Math.PI / 2;
       }
     },

@@ -11,6 +11,7 @@
  * mesh through `carve`). `heightAt` is the surface things stand on: the ground, or a bridge's deck, which keeps
  * the height the ground had before the cut.
  */
+import type { Flyovers } from './flyovers';
 import { onDeck, type Bridge, type Channels } from './rivers';
 import type { TerrainPatch, ZoneGrid, ZoneTerrain } from './zone';
 
@@ -23,6 +24,7 @@ export class Terrain {
   /** How far each grid corner is cut down for the rivers (NaN until first asked). */
   private readonly cuts: Float32Array | null;
   private decks: readonly Bridge[] = [];
+  private fly: Flyovers | null = null;
 
   /** A whole grid (with `h`), or the grid's shape with tiles of `tileSize` metres adding their patches. */
   constructor(
@@ -94,11 +96,18 @@ export class Terrain {
 
   /**
    * Height of the surface at world (x, y), in game metres: a bridge's deck where there is one, else the
-   * ground. Outside the grid, the nearest edge.
+   * ground. Outside the grid, the nearest edge. R3b: on `level` 1, a flyover's deck where there is one (and
+   * on both levels the shared foot of its ramps).
    */
-  heightAt(x: number, y: number): number {
-    for (const b of this.decks) if (onDeck(b, x, y)) return this.sample(x, y, false);
-    return this.sample(x, y, true);
+  heightAt(x: number, y: number, level = 0): number {
+    const lift = this.fly ? this.fly.lift(x, y, level) : 0;
+    for (const b of this.decks) if (onDeck(b, x, y)) return this.sample(x, y, false) + lift;
+    return this.sample(x, y, true) + lift;
+  }
+
+  /** R3b: the flyovers whose decks stand on ramps above the ground; `heightAt` on level 1 is their deck. */
+  setFlyovers(fly: Flyovers): void {
+    this.fly = fly;
   }
 
   /** Height of the ground at (x, y) before the rivers were cut: a bridge's deck, wherever the deck is. */
@@ -151,11 +160,11 @@ export class Terrain {
   }
 
   /** Rise per metre along heading `h` at (x, y): positive uphill. */
-  grade(x: number, y: number, h: number): number {
+  grade(x: number, y: number, h: number, level = 0): number {
     if (!this.meta) return 0;
     const dx = Math.cos(h);
     const dy = Math.sin(h);
-    return (this.heightAt(x + dx, y + dy) - this.heightAt(x - dx, y - dy)) / 2;
+    return (this.heightAt(x + dx, y + dy, level) - this.heightAt(x - dx, y - dy, level)) / 2;
   }
 
   /** The ground's unit normal at (x, y), in world axes (x east, y north, z up). */

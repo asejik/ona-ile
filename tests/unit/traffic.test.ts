@@ -91,6 +91,7 @@ describe('traffic', () => {
       h: 0,
       stuck: 0,
       ghost: 0,
+      level: 0,
     };
     for (let i = 0; i < 30; i++)
       stepTraffic([n], tinyRoads, tiny.nodes, { x: 1e6, y: 1e6 }, [], 1 / 30, () => 0.5);
@@ -117,6 +118,7 @@ describe('traffic', () => {
       h: 0,
       stuck: 0,
       ghost: 0,
+      level: 0,
     };
     for (let i = 0; i < 30; i++)
       stepTraffic([n], tinyRoads, tiny.nodes, { x: n.x + 5, y: n.y }, [], 1 / 30, () => 0.5);
@@ -143,6 +145,7 @@ describe('traffic', () => {
       h: 0,
       stuck: 0,
       ghost: 0,
+      level: 0,
     });
     const [stop] = createWardens([{ x: -10, y: 0, r: 5 }]);
     stop!.t = GO_S;
@@ -159,7 +162,7 @@ describe('traffic', () => {
 
 describe('pushOutOfTraffic', () => {
   it('pushes the keke out of a car and reports the impact', () => {
-    const car = { x: 0, y: 0, r: 2, v: 4 } as Npc;
+    const car = { x: 0, y: 0, r: 2, v: 4, level: 0 } as Npc;
     const pos = { x: 1, y: 0 };
     expect(pushOutOfTraffic(pos, 1.15, 6, [car])).toBe(8);
     expect(pos.x).toBeCloseTo(3.15);

@@ -11,6 +11,10 @@ License (ODbL) 1.0: https://www.openstreetmap.org/copyright
 
 The game shows this credit on its title and credits screens.
 
+The build changes some geometry for the game: at the Post Office flyover it
+raises the flyover's deck on ramps, and moves the ground roads that run
+alongside it a few metres out from under the ramps.
+
 Share-alike: the derived zone data in `public/zones/`, and the tool that makes
 it (`tools/build_zone.py`, with `content/zones/`), are offered under the ODbL
 1.0.

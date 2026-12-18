@@ -20,6 +20,10 @@ export interface ZoneRoad {
   ow?: 1;
   /** 'a' when OSM left the street unnamed and the name comes from nearby addresses (build_zone.py). */
   ns?: 'a';
+  /** 1 when the road is on a bridge (OSM bridge with layer 1 or more). */
+  br?: 1;
+  /** R3b: a flyover's deck, metres above the ground at each of its points (build_zone.py). */
+  rise?: number[];
 }
 
 export interface ZoneRoundabout {

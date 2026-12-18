@@ -7,7 +7,8 @@ import { offsetPolygon, type Island, type Kiosk, type Tree } from '../world/prop
 import { KIOSK_COLOURS, TREE_GREENS } from '../world/props';
 import type { RoadNetwork } from '../world/roads';
 import type { Terrain } from '../world/terrain';
-import { densify, offsetLine, PARAPET as BRIDGE_PARAPET, type Bridge } from '../world/rivers';
+import { densify, lineDist, offsetLine, PARAPET as BRIDGE_PARAPET, type Bridge } from '../world/rivers';
+import { FLY_DECK, PILLAR_HALF, type Flyovers } from '../world/flyovers';
 import { COVER_RANGE, coverTintBytes } from '../world/cover';
 import {
   CANOPY_FASCIA,
@@ -41,9 +42,9 @@ const GUTTER_ROAD_W = 8;
  * Splits road segments where the ground bends under them, so the road follows the hills without cutting
  * every segment into small pieces (which would blow the triangle budget). Flat stretches stay whole.
  */
-function followGround(pts: Pt[], terrain: Terrain): Pt[] {
+function followGround(pts: Pt[], terrain: Terrain, level = 0): Pt[] {
   if (!terrain.grid || pts.length < 2) return pts;
-  const h = (p: Pt) => terrain.heightAt(p[0], p[1]);
+  const h = (p: Pt) => terrain.heightAt(p[0], p[1], level);
   const out: Pt[] = [pts[0]!];
   const split = (a: Pt, b: Pt, depth: number) => {
     const ha = h(a);
@@ -378,8 +379,10 @@ export function buildRoadTile(
   const cDa = col('#EFE7D3');
   const cGutter = col('#A29D94');
   const cDrain = col('#4A4641');
-  // Every vertex sits `y` above the ground at its own spot, so the roads follow the hills.
-  const g = (p: Pt) => terrain.heightAt(p[0], p[1]);
+  // Every vertex sits `y` above the ground at its own spot, so the roads follow the hills (R3b: a flyover's
+  // road is on its deck, a level up).
+  let level = 0;
+  const g = (p: Pt) => terrain.heightAt(p[0], p[1], level);
   const tri = (t: Buffers, c: THREE.Color, a: Pt, b: Pt, d: Pt, y: number) => {
     t.p.push(a[0], y + g(a), -a[1], b[0], y + g(b), -b[1], d[0], y + g(d), -d[1]);
     for (let k = 0; k < 3; k++) t.c.push(c.r, c.g, c.b);
@@ -471,6 +474,7 @@ export function buildRoadTile(
   };
   for (const ri of roadIds) {
     const r = zone.roads[ri]!;
+    level = r.rise ? 1 : 0;
     // Pieces in this tile follow the ground; the rest only shape the corners at its edge.
     const cut = splitAtTiles(
       r.p.map((i) => zone.nodes[i]!),
@@ -480,7 +484,7 @@ export function buildRoadTile(
     const own: boolean[] = [];
     for (let i = 1; i < cut.length; i++) {
       const mine = inTile(cut[i - 1]!, cut[i]!);
-      const piece = mine ? followGround([cut[i - 1]!, cut[i]!], terrain) : [cut[i - 1]!, cut[i]!];
+      const piece = mine ? followGround([cut[i - 1]!, cut[i]!], terrain, level) : [cut[i - 1]!, cut[i]!];
       for (let k = 1; k < piece.length; k++) {
         pts.push(piece[k]!);
         own.push(mine);
@@ -499,6 +503,7 @@ export function buildRoadTile(
       }
     }
   }
+  level = 0;
   for (const i of nodeIds) {
     const [x, y] = zone.nodes[i]!;
     const w = roads.nodeWidth[i]!;
@@ -1335,6 +1340,143 @@ export function buildBridgeTile(
   bridgeMat ??= sharedMaterial(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
   const mesh = new THREE.Mesh(geo, bridgeMat);
   mesh.name = 'bridges';
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
+ * R3b: the flyovers' pieces in tile (col, row): the deck's concrete edges and underside where it stands off the
+ * ground, the ramps' sides down to the ground, parapets along its outer edges and pillars with a cap across
+ * under it. The road itself is drawn on the deck by the road layers (Terrain.heightAt on level 1).
+ */
+export function buildFlyoverTile(
+  fly: Flyovers,
+  zone: Pick<Zone, 'roads'>,
+  terrain: Terrain,
+  tileCol: number,
+  tileRow: number,
+  size: number,
+): THREE.Mesh | null {
+  const pos: number[] = [];
+  const col: number[] = [];
+  const concrete = new THREE.Color('#A29D94');
+  const paint = new THREE.Color('#DCD6C8');
+  const quad = (c: THREE.Color, ...q: [number, number, number][]) => {
+    for (const k of [0, 1, 2, 0, 2, 3]) {
+      const [x, y, h] = q[k]!;
+      pos.push(x, h, -y);
+      col.push(c.r, c.g, c.b);
+    }
+  };
+  const mine = (a: Pt, b: Pt) =>
+    Math.floor((a[0] + b[0]) / 2 / size) === tileCol && Math.floor((a[1] + b[1]) / 2 / size) === tileRow;
+  const top = (p: Pt) => terrain.heightAt(p[0], p[1], 1);
+  const ground = (p: Pt) => terrain.groundAt(p[0], p[1]);
+  /** A box from `lo` to `hi`: a, b along, c, d across, all world points. */
+  const box = (c: THREE.Color, corners: Pt[], lo: number, hi: number) => {
+    for (let k = 0; k < 4; k++) {
+      const e = corners[k]!;
+      const f = corners[(k + 1) % 4]!;
+      quad(c, [...e, lo], [...f, lo], [...f, hi], [...e, hi]);
+    }
+    quad(c, [...corners[0]!, hi], [...corners[1]!, hi], [...corners[2]!, hi], [...corners[3]!, hi]);
+  };
+  for (const f of fly.list) {
+    const others = fly.list.filter((o) => o !== f);
+    const inOther = (p: Pt) => others.some((o) => lineDist(p[0], p[1], o.pts) < o.hw - 0.3);
+    const left = offsetLine(f.pts, f.hw);
+    const right = offsetLine(f.pts, -f.hw);
+    for (let k = 1; k < f.pts.length; k++) {
+      if (Math.max(f.rise[k - 1]!, f.rise[k]!) <= 0.02 || !mine(f.pts[k - 1]!, f.pts[k]!)) continue;
+      const [l0, l1, r0, r1] = [left[k - 1]!, left[k]!, right[k - 1]!, right[k]!];
+      const [hl0, hl1, hr0, hr1] = [top(l0), top(l1), top(r0), top(r1)];
+      // The slab: its top beside the road, its sides (down to the ground on the ramps) and its underside.
+      quad(concrete, [...l0, hl0 - 0.01], [...r0, hr0 - 0.01], [...r1, hr1 - 0.01], [...l1, hl1 - 0.01]);
+      for (const [a, c, ha, hc] of [
+        [l0, l1, hl0, hl1],
+        [r0, r1, hr0, hr1],
+      ] as const) {
+        if (inOther(a) && inOther(c)) continue;
+        quad(
+          concrete,
+          [...a, ha],
+          [...c, hc],
+          [...c, Math.max(ground(c), hc - FLY_DECK)],
+          [...a, Math.max(ground(a), ha - FLY_DECK)],
+        );
+      }
+      if (Math.min(f.rise[k - 1]!, f.rise[k]!) > FLY_DECK)
+        quad(
+          concrete,
+          [...l0, hl0 - FLY_DECK],
+          [...l1, hl1 - FLY_DECK],
+          [...r1, hr1 - FLY_DECK],
+          [...r0, hr0 - FLY_DECK],
+        );
+    }
+    // Pillars with a cap across under the deck.
+    const w = zone.roads[f.road]!.w;
+    for (const { p, h } of fly.pillars) {
+      if (lineDist(p[0], p[1], f.pts) > 0.01 || !mine(p, p)) continue;
+      const deck = top(p) - FLY_DECK;
+      const [ux, uy] = [Math.cos(h), Math.sin(h)];
+      const at = (i: number, j: number): Pt => [p[0] + ux * i - uy * j, p[1] + uy * i + ux * j];
+      const a = PILLAR_HALF;
+      box(concrete, [at(-a, -a), at(a, -a), at(a, a), at(-a, a)], ground(p) - 0.4, deck - 0.6);
+      const cap = w / 2 + 0.6;
+      box(
+        concrete,
+        [at(-a - 0.1, -cap), at(a + 0.1, -cap), at(a + 0.1, cap), at(-a - 0.1, cap)],
+        deck - 0.6,
+        deck,
+      );
+    }
+  }
+  for (const run of fly.parapets) {
+    const t = BRIDGE_PARAPET.thick / 2;
+    const a = offsetLine(run, t);
+    const c = offsetLine(run, -t);
+    const base = run.map((p) => top(p) - 0.05);
+    const up = run.map((p) => top(p) + BRIDGE_PARAPET.height);
+    for (let k = 1; k < run.length; k++) {
+      if (!mine(run[k - 1]!, run[k]!)) continue;
+      quad(
+        paint,
+        [...a[k - 1]!, base[k - 1]!],
+        [...a[k]!, base[k]!],
+        [...a[k]!, up[k]!],
+        [...a[k - 1]!, up[k - 1]!],
+      );
+      quad(
+        paint,
+        [...c[k - 1]!, base[k - 1]!],
+        [...c[k]!, base[k]!],
+        [...c[k]!, up[k]!],
+        [...c[k - 1]!, up[k - 1]!],
+      );
+      quad(
+        paint,
+        [...a[k - 1]!, up[k - 1]!],
+        [...a[k]!, up[k]!],
+        [...c[k]!, up[k]!],
+        [...c[k - 1]!, up[k - 1]!],
+      );
+    }
+    for (const k of [0, run.length - 1]) {
+      const n = k === 0 ? 1 : k;
+      if (!mine(run[n - 1]!, run[n]!)) continue;
+      quad(paint, [...a[k]!, base[k]!], [...c[k]!, base[k]!], [...c[k]!, up[k]!], [...a[k]!, up[k]!]);
+    }
+  }
+  if (!pos.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  bridgeMat ??= sharedMaterial(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  const mesh = new THREE.Mesh(geo, bridgeMat);
+  mesh.name = 'flyovers';
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;

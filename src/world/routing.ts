@@ -79,10 +79,20 @@ export interface Route {
   len: number;
 }
 
-/** Route from (x, y) to the tree's destination, starting from the better end of the nearest road segment. */
-export function routeFrom(tree: RouteTree, roads: RoadNetwork, nodes: Vec2[], x: number, y: number): Route {
+/**
+ * Route from (x, y) to the tree's destination, starting from the better end of the nearest road segment (on
+ * `level`, when given: R3b).
+ */
+export function routeFrom(
+  tree: RouteTree,
+  roads: RoadNetwork,
+  nodes: Vec2[],
+  x: number,
+  y: number,
+  level?: number,
+): Route {
   let start = -1;
-  const hit = roads.nearest(x, y);
+  const hit = roads.nearest(x, y, level);
   if (hit.seg >= 0 && hit.dist < 6) {
     const s = roads.segments[hit.seg]!;
     const da = Math.hypot(x - s.ax, y - s.ay) + tree.dist[s.a]!;
