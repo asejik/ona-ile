@@ -1158,10 +1158,278 @@ def place_potholes(out_nodes, roads, roundabouts, junctions):
     return out
 
 
+# R4: kerbs on the main roads. A median runs between the two halves of a dual carriageway, and a low kerb runs
+# along the outer edge of every trunk and primary road. Keep the widths in step with src/world/kerbs.ts.
+KERB_W = 0.3  # a side kerb's width; it stands just outside the road's edge
+MEDIAN_W = 1.75  # the median's width, 1.25 times the keke's (owner: the keke's width, at most 1.5 times)
+MEDIAN_MAX = 2.1  # edge to edge: where the halves are further apart, each gets a kerb along its inner edge (owner)
+MEDIAN_MIN = 1.0  # centre to centre: closer than this the halves are meeting, and the median has ended
+PAIR_REACH = 30.0  # an opposite one-way main road within this of the centreline is the other half
+KERB_STEP = 2.0  # metres between the points the kerbs are worked out at
+KERB_CORNER = 3.5  # a side kerb stays open this far either side of a joining road, so the keke can turn in
+MEDIAN_CORNER = 2.0  # likewise for the median where a road crosses between the halves
+MEDIAN_RUN = 12.0  # a shorter stretch of median is left out
+KERB_RUN = 12.0  # the longest kerb piece, so each follows the ground and stays in one tile
+KERB_OPEN_WAYS = ("service", "footway", "path", "pedestrian", "track", "cycleway", "steps")
+PATH_HALF = 2.0  # half the width of a service road or path, for the openings
+
+
+def _simplify(pts, tol=0.05):
+    """Douglas-Peucker: drops points that lie within tol of the line through their neighbours."""
+    if len(pts) < 3:
+        return pts
+    a, b = pts[0], pts[-1]
+    far, k = 0.0, 0
+    for i in range(1, len(pts) - 1):
+        d, _ = _seg_dist(pts[i][0], pts[i][1], a[0], a[1], b[0], b[1])
+        if d > far:
+            far, k = d, i
+    if far <= tol:
+        return [a, b]
+    return _simplify(pts[:k + 1], tol)[:-1] + _simplify(pts[k:], tol)
+
+
+def _pieces(run):
+    """A run of points as [x0, y0, x1, y1] pieces, none longer than KERB_RUN."""
+    out = []
+    pts = _simplify(run)
+    for a, b in zip(pts, pts[1:]):
+        n = max(1, math.ceil(math.dist(a, b) / KERB_RUN))
+        for k in range(n):
+            p = (a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)
+            q = (a[0] + (b[0] - a[0]) * (k + 1) / n, a[1] + (b[1] - a[1]) * (k + 1) / n)
+            out.append([round(p[0], 2), round(p[1], 2), round(q[0], 2), round(q[1], 2)])
+    return out
+
+
+def place_kerbs(roads, out_nodes, big, paths, canopies, grid, cell):
+    """Side kerbs and medians as [x0, y0, x1, y1] pieces along their middle lines.
+
+    Side kerbs open wherever another road, a service road or path, or a filling station's forecourt meets them,
+    and never stand on a road. A median opens only where a road crosses between the two halves (it has points
+    on both), which is where the road network lets the keke cross too. Up on a flyover's deck only the deck's
+    own roads count, and the deck has parapets instead of side kerbs."""
+    S = 20.0
+    segs = []
+    seg_grid = {}
+    for ri, r in enumerate(roads):
+        rise = r.get("rise")
+        for i, (u, v) in enumerate(zip(r["p"], r["p"][1:])):
+            a, b = out_nodes[u], out_nodes[v]
+            if a == b:
+                continue
+            up = bool(rise) and max(rise[i], rise[i + 1]) >= FLY_LOW
+            segs.append((ri, a, b, r["w"] / 2, up))
+            k = len(segs) - 1
+            for gx in range(math.floor((min(a[0], b[0]) - 8) / S), math.floor((max(a[0], b[0]) + 8) / S) + 1):
+                for gy in range(math.floor((min(a[1], b[1]) - 8) / S), math.floor((max(a[1], b[1]) + 8) / S) + 1):
+                    seg_grid.setdefault((gx, gy), []).append(k)
+    path_segs = []
+    path_grid = {}
+    for pts in paths:
+        for a, b in zip(pts, pts[1:]):
+            path_segs.append((a, b))
+            k = len(path_segs) - 1
+            for gx in range(math.floor((min(a[0], b[0]) - 8) / S), math.floor((max(a[0], b[0]) + 8) / S) + 1):
+                for gy in range(math.floor((min(a[1], b[1]) - 8) / S), math.floor((max(a[1], b[1]) + 8) / S) + 1):
+                    path_grid.setdefault((gx, gy), []).append(k)
+    yards = [forecourt(c, grid, cell) for c in canopies]
+
+    def near(g, x, y, reach=1):
+        gx, gy = math.floor(x / S), math.floor(y / S)
+        seen = set()
+        for i in range(gx - reach, gx + reach + 1):
+            for j in range(gy - reach, gy + reach + 1):
+                for k in g.get((i, j), ()):
+                    if k not in seen:
+                        seen.add(k)
+                        yield k
+
+    node_roads = {}
+    for ri, r in enumerate(roads):
+        for n in r["p"]:
+            node_roads.setdefault(n, set()).add(ri)
+
+    def touches(ri):
+        """The roads that share a node with road ri."""
+        out = set()
+        for n in roads[ri]["p"]:
+            out |= node_roads[n]
+        out.discard(ri)
+        return out
+
+    def rise_at(r, i, t):
+        rise = r.get("rise")
+        return rise[i] + (rise[i + 1] - rise[i]) * t if rise else 0.0
+
+    def parallel(k, ux, uy):
+        """A main road's piece running within 25 degrees of (ux, uy): the same carriageway or its other half."""
+        ri, a, b, _, _ = segs[k]
+        if ri not in big:
+            return False
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        return abs(dx * ux + dy * uy) / (math.hypot(dx, dy) or 1.0) > math.cos(math.radians(25))
+
+    kerbs, medians = [], []
+    done = {}  # median points so far, by 4 m cell: (x, y, the road that found it)
+    for ri in sorted(big):
+        r = roads[ri]
+        P = [out_nodes[n] for n in r["p"]]
+        hw = r["w"] / 2
+        cross_of = {}
+        # Points every KERB_STEP metres: position, direction, how far the edge is from the middle there (more
+        # at a bend, so the kerb keeps its distance from both segments), rise there.
+        samples = []
+        last = None
+        for i, (a, b) in enumerate(zip(P, P[1:])):
+            L = math.dist(a, b)
+            if L < 0.05:
+                continue
+            ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+            n = max(1, math.ceil(L / KERB_STEP))
+            for k in range(n + 1 if i == len(P) - 2 else n):
+                t = k / n
+                dx, dy, miter = ux, uy, 1.0
+                if k == 0 and last:
+                    bx, by = last[0] + ux, last[1] + uy
+                    bl = math.hypot(bx, by)
+                    if bl > 0.2:
+                        dx, dy = bx / bl, by / bl
+                        miter = 1.0 / max(0.5, dx * ux + dy * uy)
+                samples.append(((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t), (dx, dy), miter,
+                                rise_at(r, i, t)))
+            last = (ux, uy)
+        runs = {1: [], -1: []}
+        cur = {1: [], -1: []}
+        mruns, mcur, mkey = [], [], None
+
+        def close(side):
+            if len(cur[side]) > 1:
+                runs[side].append(cur[side])
+            cur[side] = []
+
+        for (px, py), (ux, uy), miter, rise in samples:
+            up = rise >= FLY_LOW
+            # The other half: the nearest opposite one-way main road beside this point.
+            partner = None
+            if r.get("ow"):
+                for k in near(seg_grid, px, py, 2):
+                    rj, a, b, phw, _ = segs[k]
+                    # A flyover's halves pair with each other all along, never with the roads alongside.
+                    if rj == ri or rj not in big or not roads[rj].get("ow") or (
+                            bool(roads[rj].get("rise")) != bool(r.get("rise"))):
+                        continue
+                    dx, dy = b[0] - a[0], b[1] - a[1]
+                    L = math.hypot(dx, dy)
+                    if (dx * ux + dy * uy) / L > -0.85:
+                        continue
+                    d, t = _seg_dist(px, py, a[0], a[1], b[0], b[1])
+                    if d < PAIR_REACH and (partner is None or d < partner[0]):
+                        partner = (d, rj, (a[0] + dx * t, a[1] + dy * t), phw)
+            side_of = 0
+            gap = None
+            if partner and partner[0] >= MEDIAN_MIN:
+                d, rj, q, phw = partner
+                side_of = 1 if ux * (q[1] - py) - uy * (q[0] - px) > 0 else -1
+                gap = d - hw - phw
+            # The median, from whichever half reaches it first (the other half finds it there).
+            m = None
+            if gap is not None and gap <= MEDIAN_MAX:
+                rj = partner[1]
+                if rj not in cross_of:
+                    cross_of[rj] = touches(ri) & touches(rj)
+                mx, my = (px + partner[2][0]) / 2, (py + partner[2][1]) / 2
+                ok = True
+                for k in near(seg_grid, mx, my):
+                    sk, a, b, shw, sup = segs[k]
+                    if sup != up or sk in (ri, rj):
+                        continue
+                    dd, t = _seg_dist(mx, my, a[0], a[1], b[0], b[1])
+                    # A road crossing between the halves, or a third carriageway between them (where roads
+                    # merge): no median here. Each half's own continuation, past a split in OSM, is beside
+                    # its half, not between.
+                    third = False
+                    if parallel(k, ux, uy) and dd < shw - 1.5:
+                        fx, fy = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+                        qx, qy = partner[2][0] - px, partner[2][1] - py
+                        f = ((fx - px) * qx + (fy - py) * qy) / (qx * qx + qy * qy or 1.0)
+                        third = 0.15 < f < 0.85
+                    if third or (sk in cross_of[rj] and dd < shw + MEDIAN_W / 2 + MEDIAN_CORNER):
+                        ok = False
+                        break
+                if ok and not any(o != ri and math.hypot(x - mx, y - my) < 1.0
+                                  for i in range(math.floor(mx / 4) - 1, math.floor(mx / 4) + 2)
+                                  for j in range(math.floor(my / 4) - 1, math.floor(my / 4) + 2)
+                                  for x, y, o in done.get((i, j), ())):
+                    m = (mx, my)
+                    done.setdefault((math.floor(mx / 4), math.floor(my / 4)), []).append((mx, my, ri))
+            key = up if m else None
+            # A new run where the median stops or jumps (to another pair). Where the level changes (a ramp's
+            # foot) it carries straight on, in a new run so that each piece is on one level.
+            jump = bool(m and mcur and math.dist(m, mcur[-1]) > KERB_STEP * 1.5)
+            if key != mkey or jump:
+                if key is not None and mkey is not None and not jump:
+                    mcur.append(m)
+                if len(mcur) > 1:
+                    mruns.append(mcur)
+                mcur, mkey = [], key
+            if m:
+                mcur.append(m)
+            # The side kerbs: on the outer side, and on the inner side too where the halves are far apart.
+            for side in (1, -1):
+                inner = side == side_of
+                if up or (inner and gap is not None and gap <= MEDIAN_MAX):
+                    close(side)
+                    continue
+                off = (hw + KERB_W / 2) * miter
+                kx, ky = px - uy * off * side, py + ux * off * side
+                ok = True
+                for k in near(seg_grid, kx, ky):
+                    sk, a, b, shw, sup = segs[k]
+                    dd, _ = _seg_dist(kx, ky, a[0], a[1], b[0], b[1])
+                    if sup:
+                        # Not under a flyover's deck, whose parapets and ramp walls are there instead.
+                        bad = dd < shw + FLY_MARGIN + KERB_W
+                    elif sk == ri:
+                        # Its own road elsewhere (a sharp bend).
+                        bad = dd < shw + KERB_W / 2 - 0.05
+                    else:
+                        bad = dd < shw + KERB_W / 2 + 0.2 or (dd < shw + KERB_CORNER and not parallel(k, ux, uy))
+                    if bad:
+                        ok = False
+                        break
+                if ok:
+                    for k in near(path_grid, kx, ky):
+                        a, b = path_segs[k]
+                        if _seg_dist(kx, ky, a[0], a[1], b[0], b[1])[0] < PATH_HALF + KERB_CORNER:
+                            ok = False
+                            break
+                if ok:
+                    for fx, fy, fux, fuy, fa, fb in yards:
+                        if _in_rect(kx, ky, fx, fy, fux, fuy, fa + KERB_CORNER, fb + 1.0):
+                            ok = False
+                            break
+                if ok:
+                    cur[side].append((kx, ky))
+                else:
+                    close(side)
+        if len(mcur) > 1:
+            mruns.append(mcur)
+        for side in (1, -1):
+            close(side)
+            for run in runs[side]:
+                kerbs += _pieces(run)
+        for run in mruns:
+            # Scraps where carriageways merge are not medians.
+            if sum(math.dist(a, b) for a, b in zip(run, run[1:])) >= MEDIAN_RUN:
+                medians += _pieces(run)
+    return kerbs, medians
+
+
 # Map C1: the game streams the per-area data in square tiles around the keke.
 TILE = 250  # metres: at most a few hundred buildings a tile, so one tile's meshes build in one frame
 TILE_PARTS = ("buildings", "fronts", "worship", "walls", "gates", "trees", "canopies", "stalls", "junctions",
-              "potholes")
+              "potholes", "kerbs", "medians")
 COVER_REACH = 30.0  # metres of land cover kept past a tile's ground, for the tint's blur at its edge
 
 
@@ -1228,7 +1496,7 @@ def write_tiles(zone, folder):
         part(k, "fronts").append(fronts[bi])
         if bi in worship:
             part(k, "worship").append([local, worship[bi]])
-    for name in ("walls", "gates"):
+    for name in ("walls", "gates", "kerbs", "medians"):
         for w in zone.get(name, []):
             part(key((w[0] + w[2]) / 2, (w[1] + w[3]) / 2), name).append(w)
     for name in ("trees", "canopies", "stalls", "potholes"):
@@ -1316,10 +1584,16 @@ def main(src, dst, overrides_path=None):
 
     roads = []
     roundabouts = []
+    big = set()  # R4: indices of the trunk and primary roads, which get kerbs
+    paths = []  # R4: service roads and paths (not drawn), where the kerbs open
     for w in ways:
         t = w.get("tags", {})
         hw = t.get("highway")
         is_rb = t.get("junction") in ("roundabout", "circular")
+        if hw in KERB_OPEN_WAYS and not is_rb:
+            pts = [proj(nodes[n]) for n in w["nodes"] if n in nodes]
+            if len(pts) > 1:
+                paths.append(pts)
         if hw not in ROAD_TYPES and not (is_rb and hw):
             continue
         width = ROAD_TYPES.get(hw, 7.0)
@@ -1337,6 +1611,8 @@ def main(src, dst, overrides_path=None):
         if len(piece) > 1:
             pieces.append(piece)
         for p in pieces:
+            if hw in ("trunk", "primary") and not is_rb:
+                big.add(len(roads))
             roads.append({
                 "n": clean_name(t.get("name")),
                 "w": width,
@@ -1633,6 +1909,9 @@ def main(src, dst, overrides_path=None):
         zone["worship"] = worship
         zone["canopies"] = canopies
         zone["stalls"] = stalls
+        kerbs, medians = place_kerbs(roads, out_nodes, big, paths, canopies, grid, CELL)
+        zone["kerbs"] = kerbs
+        zone["medians"] = medians
         zone["terrain"] = build_terrain(
             zone["bounds"], lambda x, y: (lon0 + x / kx, lat0 + y / ky), SCALE)
         if (enrich or {}).get("cover"):
@@ -1665,6 +1944,8 @@ def main(src, dst, overrides_path=None):
           + (f" junctions={len(junctions)} potholes={pothole_count}"
              f" terrain={zone['terrain']['cols']}x{zone['terrain']['rows']}"
              f" relief={relief} m flyovers={flyover_count}"
+             f" kerbs={round(sum(math.hypot(k[2] - k[0], k[3] - k[1]) for k in kerbs))} m"
+             f" medians={round(sum(math.hypot(k[2] - k[0], k[3] - k[1]) for k in medians))} m"
              + (f" cover={zone['cover']['cols']}x{zone['cover']['rows']}" if "cover" in zone else "")
              if junctions is not None else ""))
     if tile_count:

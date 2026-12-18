@@ -9,6 +9,7 @@ import type { RoadNetwork } from '../world/roads';
 import type { Terrain } from '../world/terrain';
 import { densify, lineDist, offsetLine, PARAPET as BRIDGE_PARAPET, type Bridge } from '../world/rivers';
 import { FLY_DECK, PILLAR_HALF, type Flyovers } from '../world/flyovers';
+import { KERB_H, KERB_W, MEDIAN_H, MEDIAN_W, onDeck } from '../world/kerbs';
 import { COVER_RANGE, coverTintBytes } from '../world/cover';
 import {
   CANOPY_FASCIA,
@@ -1478,6 +1479,87 @@ export function buildFlyoverTile(
   const mesh = new THREE.Mesh(geo, bridgeMat);
   mesh.name = 'flyovers';
   mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
+ * R4: the kerbs and medians of one area (a tile): pale painted kerbs standing on the road's edge, and medians
+ * with a grass top like the roundabout islands. Each follows the ground, or a flyover's deck where it is up.
+ */
+export function buildKerbTile(
+  area: Pick<ZoneArea, 'kerbs' | 'medians'>,
+  fly: Flyovers,
+  terrain: Terrain,
+): THREE.Mesh | null {
+  const pos: number[] = [];
+  const col: number[] = [];
+  const paint = new THREE.Color('#DCD6C8');
+  const grass = new THREE.Color('#6F8F3A');
+  const quad = (c: THREE.Color, ...q: [number, number, number][]) => {
+    for (const k of [0, 1, 2, 0, 2, 3]) {
+      const [x, y, h] = q[k]!;
+      pos.push(x, h, -y);
+      col.push(c.r, c.g, c.b);
+    }
+  };
+  // On top of the road's surface (see buildRoadTile), and a little into the ground below it.
+  const SURFACE = 0.036;
+  for (const [list, half, height, top] of [
+    [area.kerbs, KERB_W / 2, KERB_H, paint],
+    [area.medians, MEDIAN_W / 2, MEDIAN_H, grass],
+  ] as const) {
+    for (const k of list) {
+      const level = onDeck(k, fly) ? 1 : 0;
+      const pts = followGround(
+        [
+          [k[0], k[1]],
+          [k[2], k[3]],
+        ],
+        terrain,
+        level,
+      );
+      const len = Math.hypot(k[2] - k[0], k[3] - k[1]) || 1;
+      const nx = (-(k[3] - k[1]) / len) * half;
+      const ny = ((k[2] - k[0]) / len) * half;
+      const h = pts.map((p) => terrain.heightAt(p[0], p[1], level));
+      const l = pts.map((p): Pt => [p[0] + nx, p[1] + ny]);
+      const r = pts.map((p): Pt => [p[0] - nx, p[1] - ny]);
+      const lo = (i: number) => h[i]! - 0.05;
+      const hi = (i: number) => h[i]! + SURFACE + height;
+      for (let i = 1; i < pts.length; i++) {
+        quad(
+          paint,
+          [...l[i - 1]!, lo(i - 1)],
+          [...l[i]!, lo(i)],
+          [...l[i]!, hi(i)],
+          [...l[i - 1]!, hi(i - 1)],
+        );
+        quad(
+          paint,
+          [...r[i]!, lo(i)],
+          [...r[i - 1]!, lo(i - 1)],
+          [...r[i - 1]!, hi(i - 1)],
+          [...r[i]!, hi(i)],
+        );
+        quad(top, [...r[i - 1]!, hi(i - 1)], [...l[i - 1]!, hi(i - 1)], [...l[i]!, hi(i)], [...r[i]!, hi(i)]);
+      }
+      // The ends, where a median stops at an opening.
+      if (half > KERB_W) {
+        const n = pts.length - 1;
+        quad(paint, [...l[0]!, lo(0)], [...r[0]!, lo(0)], [...r[0]!, hi(0)], [...l[0]!, hi(0)]);
+        quad(paint, [...r[n]!, lo(n)], [...l[n]!, lo(n)], [...l[n]!, hi(n)], [...r[n]!, hi(n)]);
+      }
+    }
+  }
+  if (!pos.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  bridgeMat ??= sharedMaterial(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  const mesh = new THREE.Mesh(geo, bridgeMat);
+  mesh.name = 'kerbs';
   mesh.receiveShadow = true;
   return mesh;
 }

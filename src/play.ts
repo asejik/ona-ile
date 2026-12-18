@@ -78,7 +78,7 @@ import { atSpot as atStop, type Spot } from './world/spots';
 import type { Zone } from './world/zone';
 
 /** Photos can be taken within this distance of a notebook place. */
-const PHOTO_M = 26;
+export const PHOTO_M = 26;
 
 export interface RideLoop {
   readonly state: GameState;

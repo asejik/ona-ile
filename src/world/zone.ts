@@ -146,6 +146,10 @@ export interface ZoneArea {
   /** Junctions with plates and signpost data (Map C2a: in the tile of their centre). */
   junctions: ZoneJunction[];
   potholes: ZonePothole[];
+  /** R4: side kerbs along the main roads' edges, by their middle line: [x0, y0, x1, y1]. */
+  kerbs: [number, number, number, number][];
+  /** R4: medians between the two halves of a dual carriageway, by their middle line: [x0, y0, x1, y1]. */
+  medians: [number, number, number, number][];
   /** Map C2a: the tile's ground heights and land cover (tiles only). */
   heights?: TerrainPatch;
   landCover?: CoverPatch;
@@ -162,6 +166,8 @@ export const AREA_PARTS = [
   'stalls',
   'junctions',
   'potholes',
+  'kerbs',
+  'medians',
 ] as const satisfies readonly (keyof ZoneArea)[];
 
 /** Checks a tile file, so a bad one fails with a clear message. Missing parts are empty. */
@@ -192,6 +198,8 @@ export function mergeAreas(areas: Iterable<ZoneArea>): ZoneArea {
     stalls: [],
     junctions: [],
     potholes: [],
+    kerbs: [],
+    medians: [],
   };
   for (const a of areas) {
     const base = out.buildings.length;
@@ -205,6 +213,8 @@ export function mergeAreas(areas: Iterable<ZoneArea>): ZoneArea {
     out.stalls.push(...a.stalls);
     out.junctions.push(...a.junctions);
     out.potholes.push(...a.potholes);
+    out.kerbs.push(...a.kerbs);
+    out.medians.push(...a.medians);
   }
   return out;
 }

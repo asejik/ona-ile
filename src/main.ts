@@ -28,6 +28,7 @@ import { stackHud } from './ui/hudlayout';
 import { createTracker } from './ui/tracker';
 import { Obstacles, areaPolygons, type CollisionResult } from './world/collision';
 import { Flyovers, LevelTracker } from './world/flyovers';
+import { kerbPolygons } from './world/kerbs';
 import { furnishTile, type Furnished } from './world/furnish';
 import { roundaboutIslands, seededRandom, type Tree } from './world/props';
 import { Channels, findBridges, riverObstacles } from './world/rivers';
@@ -46,6 +47,7 @@ import {
   buildRiverTile,
   buildBridgeTile,
   buildFlyoverTile,
+  buildKerbTile,
   buildRoadTile,
   roadsByTile,
 } from './render/world';
@@ -167,6 +169,15 @@ async function boot(): Promise<void> {
     const b = props.collide(a.x, a.y, r);
     return b.hit ? b : { ...a, x: b.x, y: b.y };
   };
+  // R4: the kerbs and medians on the ground stop the keke, but story places are found without them (a board
+  // stands on the pavement behind a kerb).
+  const kerbSolid = new Obstacles({ roundabouts: [] });
+  const drive = (x: number, y: number, r: number): CollisionResult => {
+    const a = collide(x, y, r);
+    if (level.level === 1) return a;
+    const b = kerbSolid.collide(a.x, a.y, r);
+    return b.hit ? b : a;
+  };
   const furnished = new Map<string, Furnished>();
   // Made further down (they need the story places, which need these tiles); tiles that load before are caught up.
   let sceneRef: GameScene | null = null;
@@ -183,6 +194,9 @@ async function boot(): Promise<void> {
     },
     loaded: (k, area, c, r) => {
       solid.addGroup(k, areaPolygons(area));
+      const kp = kerbPolygons(area, flyovers);
+      kerbSolid.addGroup(k, kp.ground);
+      deckSolid.addGroup(k, kp.deck);
       if (area.heights) terrain.addPatch(c, r, area.heights);
       potholesRef?.add(k, area.potholes);
       potholesChanged = true;
@@ -191,6 +205,8 @@ async function boot(): Promise<void> {
     },
     unloaded: (k) => {
       solid.removeGroup(k);
+      kerbSolid.removeGroup(k);
+      deckSolid.removeGroup(k);
       const [c, r] = k.split(',').map(Number) as [number, number];
       terrain.removePatch(c, r);
       potholesRef?.remove(k);
@@ -245,6 +261,7 @@ async function boot(): Promise<void> {
     const rivers = buildRiverTile(zone.rivers, terrain, c, r, s);
     const bridges = buildBridgeTile(terrain.bridges, terrain, c, r, s);
     const decks = buildFlyoverTile(flyovers, zone, terrain, c, r, s);
+    const kerbs = buildKerbTile(f.area, flyovers, terrain);
     const roadLayers = buildRoadTile(
       zone,
       roads,
@@ -262,6 +279,7 @@ async function boot(): Promise<void> {
         ...(rivers ? [rivers] : []),
         ...(bridges ? [bridges] : []),
         ...(decks ? [decks] : []),
+        ...(kerbs ? [kerbs] : []),
         ...buildIslands(
           islands.filter((i) => inTile(i.x, i.y)),
           terrain,
@@ -479,7 +497,7 @@ async function boot(): Promise<void> {
   const env = {
     roadDist: (x: number, y: number) => roads.nearest(x, y, level.level).dist,
     collide: (x: number, y: number, r: number) => {
-      const c = collide(x, y, r);
+      const c = drive(x, y, r);
       const pos = { x: c.x, y: c.y };
       if (pushOutOfTraffic(pos, r, Math.abs(player.v), npcs, level.level) > 0) {
         const d = Math.hypot(pos.x - c.x, pos.y - c.y) || 1;
