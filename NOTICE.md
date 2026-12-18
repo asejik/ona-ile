@@ -33,7 +33,8 @@ Copernicus Sentinel data (2021) processed by ESA WorldCover consortium. Licence:
 ## Heights: Copernicus DEM GLO-30
 
 `data/dem/` holds a crop of the Copernicus DEM GLO-30 for Ilorin, and the zone
-files carry heights derived from it. Copernicus DEM GLO-30 © DLR e.V.
+files carry heights derived from it (smoothed and drawn twice as tall; the game also
+cuts channels for the rivers). Copernicus DEM GLO-30 © DLR e.V.
 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under
 COPERNICUS by the European Union and ESA; all rights reserved. See
 `data/dem/README.md`.

@@ -55,9 +55,10 @@ export const KEKE = {
   /**
    * How hard a slope pulls, per unit of grade (m/s² per metre of rise per metre). About four times real
    * gravity, so Ilorin's gentle hills (main roads reach about 2.6°) are felt: uphill the top speed drops
-   * from about 54 to 48 km/h, and downhill the keke coasts and slowly gains speed.
+   * from about 54 to 48 km/h, and downhill the keke coasts and slowly gains speed. R3a drew the hills twice as
+   * tall (so main roads now reach about 5°), and halved this so they drive the same.
    */
-  slopePull: 40,
+  slopePull: 20,
   /** Slower than this with no throttle, the keke holds still on a slope instead of creeping. */
   holdSpeed: 0.5,
 } as const;

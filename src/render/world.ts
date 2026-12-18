@@ -7,6 +7,7 @@ import { offsetPolygon, type Island, type Kiosk, type Tree } from '../world/prop
 import { KIOSK_COLOURS, TREE_GREENS } from '../world/props';
 import type { RoadNetwork } from '../world/roads';
 import type { Terrain } from '../world/terrain';
+import { densify, offsetLine, PARAPET as BRIDGE_PARAPET, type Bridge } from '../world/rivers';
 import { COVER_RANGE, coverTintBytes } from '../world/cover';
 import {
   CANOPY_FASCIA,
@@ -1188,7 +1189,8 @@ export function buildRiverTile(
       const n = Math.max(1, Math.ceil(Math.hypot(x - px, y - py) / 5));
       for (let k = 1; k <= n; k++) pts.push([px + ((x - px) * k) / n, py + ((y - py) * k) / n]);
     });
-    const v = (x: number, y: number) => [x, terrain.heightAt(x, y) + 0.015, -y];
+    // On the ground cut for the river, under any bridge (R3a).
+    const v = (x: number, y: number) => [x, terrain.groundAt(x, y) + 0.015, -y];
     for (let i = 1; i < pts.length; i++) {
       const [ax, ay] = pts[i - 1]!;
       const [bx, by] = pts[i]!;
@@ -1219,6 +1221,121 @@ export function buildRiverTile(
   );
   const mesh = new THREE.Mesh(geo, riverMat);
   mesh.name = 'rivers';
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+let bridgeMat: THREE.MeshLambertMaterial | null = null;
+const BRIDGE_DECK = 1.0;
+
+/**
+ * R3a: the bridges whose crossing lies in tile (col, row): the deck's concrete edges and underside, parapets
+ * along its outer edges and piers on the river banks. The road itself is drawn on the deck by the road layers
+ * (Terrain.heightAt is the deck's height there).
+ */
+export function buildBridgeTile(
+  bridges: readonly Bridge[],
+  terrain: Terrain,
+  tileCol: number,
+  tileRow: number,
+  size: number,
+): THREE.Mesh | null {
+  const pos: number[] = [];
+  const col: number[] = [];
+  const concrete = new THREE.Color('#A29D94');
+  const paint = new THREE.Color('#DCD6C8');
+  /** A four-sided face from world points (x, y, height). */
+  const quad = (c: THREE.Color, ...q: [number, number, number][]) => {
+    for (const k of [0, 1, 2, 0, 2, 3]) {
+      const [x, y, h] = q[k]!;
+      pos.push(x, h, -y);
+      col.push(c.r, c.g, c.b);
+    }
+  };
+  const deck = (p: Pt) => terrain.deckAt(p[0], p[1]);
+  for (const b of bridges) {
+    if (Math.floor(b.at[0] / size) !== tileCol || Math.floor(b.at[1] / size) !== tileRow) continue;
+    const mid = densify(b.pts, 2);
+    const left = offsetLine(mid, b.hw);
+    const right = offsetLine(mid, -b.hw);
+    for (let k = 1; k < mid.length; k++) {
+      const [l0, l1, r0, r1] = [left[k - 1]!, left[k]!, right[k - 1]!, right[k]!];
+      const [hl0, hl1, hr0, hr1] = [deck(l0), deck(l1), deck(r0), deck(r1)];
+      // The slab: its top beside the road, its sides and its underside.
+      quad(concrete, [...l0, hl0 - 0.01], [...r0, hr0 - 0.01], [...r1, hr1 - 0.01], [...l1, hl1 - 0.01]);
+      for (const [a, c, ha, hc] of [
+        [l0, l1, hl0, hl1],
+        [r0, r1, hr0, hr1],
+      ] as const) {
+        const fa = Math.max(terrain.groundAt(a[0], a[1]), ha - BRIDGE_DECK);
+        const fc = Math.max(terrain.groundAt(c[0], c[1]), hc - BRIDGE_DECK);
+        quad(concrete, [...a, ha], [...c, hc], [...c, fc], [...a, fa]);
+      }
+      quad(
+        concrete,
+        [...l0, hl0 - BRIDGE_DECK],
+        [...l1, hl1 - BRIDGE_DECK],
+        [...r1, hr1 - BRIDGE_DECK],
+        [...r0, hr0 - BRIDGE_DECK],
+      );
+    }
+    for (const run of b.parapets) {
+      const t = BRIDGE_PARAPET.thick / 2;
+      const a = offsetLine(run, t);
+      const c = offsetLine(run, -t);
+      const base = run.map((p) => deck(p) - 0.05);
+      const top = run.map((p) => deck(p) + BRIDGE_PARAPET.height);
+      for (let k = 1; k < run.length; k++) {
+        quad(
+          paint,
+          [...a[k - 1]!, base[k - 1]!],
+          [...a[k]!, base[k]!],
+          [...a[k]!, top[k]!],
+          [...a[k - 1]!, top[k - 1]!],
+        );
+        quad(
+          paint,
+          [...c[k - 1]!, base[k - 1]!],
+          [...c[k]!, base[k]!],
+          [...c[k]!, top[k]!],
+          [...c[k - 1]!, top[k - 1]!],
+        );
+        quad(
+          paint,
+          [...a[k - 1]!, top[k - 1]!],
+          [...a[k]!, top[k]!],
+          [...c[k]!, top[k]!],
+          [...c[k - 1]!, top[k - 1]!],
+        );
+      }
+      for (const k of [0, run.length - 1])
+        quad(paint, [...a[k]!, base[k]!], [...c[k]!, base[k]!], [...c[k]!, top[k]!], [...a[k]!, top[k]!]);
+    }
+    for (const { p, h } of b.piers) {
+      const top = deck(p) - BRIDGE_DECK;
+      const bottom = terrain.groundAt(p[0], p[1]) - 0.4;
+      if (top - bottom < 0.8) continue;
+      // A wall across the deck, under it: as wide as the deck, a metre thick.
+      const [ux, uy] = [Math.cos(h) * 0.5, Math.sin(h) * 0.5];
+      const [sx, sy] = [-Math.sin(h) * (b.hw - 0.4), Math.cos(h) * (b.hw - 0.4)];
+      const c = (i: number, j: number): Pt => [p[0] + ux * i + sx * j, p[1] + uy * i + sy * j];
+      const corners = [c(-1, -1), c(1, -1), c(1, 1), c(-1, 1)];
+      for (let k = 0; k < 4; k++) {
+        const e = corners[k]!;
+        const f = corners[(k + 1) % 4]!;
+        quad(concrete, [...e, bottom], [...f, bottom], [...f, top], [...e, top]);
+      }
+    }
+  }
+  if (!pos.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  bridgeMat ??= sharedMaterial(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  const mesh = new THREE.Mesh(geo, bridgeMat);
+  mesh.name = 'bridges';
+  mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
 }

@@ -53,17 +53,18 @@ describe('zone 1 hills', () => {
   const zone = realZone();
   const t = new Terrain(zone.terrain);
 
-  it('has gentle hills, scaled like the distances', () => {
+  it('has hills drawn twice as tall as they are (R3a), so they can be seen', () => {
     const g = zone.terrain!;
-    expect(Math.max(...g.h) - Math.min(...g.h)).toBeGreaterThan(15);
-    expect(Math.max(...g.h)).toBeLessThan(60);
+    // Zone 1 rises about 58 m from its lowest point to its highest.
+    expect(Math.max(...g.h) - Math.min(...g.h)).toBeGreaterThan(100);
+    expect(Math.max(...g.h)).toBeLessThan(120);
     let steepest = 0;
     for (const [x, y] of zone.nodes) {
       for (let h = 0; h < Math.PI; h += Math.PI / 4)
         steepest = Math.max(steepest, Math.abs(t.grade(x, y, h)));
     }
-    // No road point steeper than about 6°.
-    expect(Math.atan(steepest) * (180 / Math.PI)).toBeLessThan(6);
+    // No road point steeper than about 12°.
+    expect(Math.atan(steepest) * (180 / Math.PI)).toBeLessThan(12);
   });
 
   it('carries the Copernicus credit', () => {
