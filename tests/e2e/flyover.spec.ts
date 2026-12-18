@@ -6,8 +6,9 @@ test.skip(({ isMobile }) => isMobile, 'covered by the desktop project');
 
 // R3b: the Post Office flyover. Murtala Muhammad Way's northbound half leaves the ground at about (309, 116)
 // and climbs over the Post Office Roundabout. Beside it, the ground road runs north alongside the ramp into
-// the roundabout under the deck.
-const RAMP = { x: 309.3, y: 115.6, h: 1.414 };
+// the roundabout under the deck. R4: the keke starts in the middle of its lane, 2.5 m right of the half's
+// centre line, clear of the median between the two halves.
+const RAMP = { x: 311.8, y: 115.2, h: 1.414 };
 const BESIDE = { x: 341.5, y: 215.2, h: 1.352 };
 
 test('the keke drives up the flyover onto its deck, and under it on the ground (R3b)', async ({
