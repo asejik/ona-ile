@@ -11,6 +11,10 @@ License (ODbL) 1.0: https://www.openstreetmap.org/copyright
 
 The game shows this credit on its title and credits screens.
 
+The city zone (`public/zones/ilorin.json`, Map C2b) is built from an extract of the whole city's roads, rivers
+and named places (`data/osm/ilorin_2026-12-16.json.gz`, fetched through the Overpass API; see
+`data/osm/README.md`) together with zone 1's extract.
+
 The build changes some geometry for the game: at the Post Office flyover it
 raises the flyover's deck on ramps, and moves the ground roads that run
 alongside it a few metres out from under the ramps. It also adds kerbs that

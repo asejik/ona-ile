@@ -178,11 +178,23 @@ export function parseArea(data: unknown): ZoneArea {
   for (const k of AREA_PARTS) out[k] = Array.isArray(a[k]) ? a[k] : [];
   if (out.fronts.length !== out.buildings.length) throw new Error('Tile file: fronts and buildings differ');
   const area = out as unknown as ZoneArea;
-  const h = a.heights;
+  const h = decodeHeights(a.heights as (TerrainPatch & { d?: number[] }) | undefined);
   if (h && Array.isArray(h.h) && h.w > 0 && h.h.length % h.w === 0) area.heights = h;
   const c = a.landCover;
   if (c && typeof c.c === 'string' && c.w > 0 && c.c.length % c.w === 0) area.landCover = c;
   return area;
+}
+
+/**
+ * Map C2b: the city's tiles write their heights compactly: `d` holds whole decimetres, each the step from the
+ * height before. This gives back the plain patch.
+ */
+function decodeHeights(p: (TerrainPatch & { d?: number[] }) | undefined): TerrainPatch | undefined {
+  if (!p || p.h || !Array.isArray(p.d)) return p;
+  const h = new Array<number>(p.d.length);
+  let at = 0;
+  p.d.forEach((v, k) => (h[k] = (at += v) / 10));
+  return { i: p.i, j: p.j, w: p.w, h };
 }
 
 /** One area from several tiles; worship indices are shifted to the merged building list. */
@@ -280,8 +292,10 @@ export function parseZone(data: unknown): Zone {
     if (z[key] === undefined) throw new Error(`Zone file is missing "${key}"`);
   }
   if (!Array.isArray(z.nodes) || z.nodes.length === 0) throw new Error('Zone file has no road nodes');
+  const roadData = decodeRoads(z as Partial<Zone> & { enc?: string });
   return {
     ...z,
+    ...roadData,
     junctions: Array.isArray(z.junctions) ? z.junctions : [],
     potholes: Array.isArray(z.potholes) ? z.potholes : [],
     terrain: z.terrain && Array.isArray(z.terrain.h) ? z.terrain : null,
@@ -301,6 +315,33 @@ export function parseZone(data: unknown): Zone {
     stalls: Array.isArray(z.stalls) ? z.stalls : [],
     tiles: z.tiles && typeof z.tiles.size === 'number' && Array.isArray(z.tiles.keys) ? z.tiles : null,
   } as Zone;
+}
+
+/**
+ * Map C2b: the build writes the index's road points compactly ("enc": "d1"): `nodes` is a flat list of whole
+ * decimetres, each the step from the point before, and each road's `p` holds its first point index and then the
+ * step to each next one. This gives back the plain form the game uses.
+ */
+function decodeRoads(z: Partial<Zone> & { enc?: string }): Pick<Zone, 'nodes' | 'roads'> {
+  if (z.enc !== 'd1') return { nodes: z.nodes!, roads: z.roads! };
+  const flat = z.nodes as unknown as number[];
+  if (flat.length % 2 !== 0) throw new Error('Zone file: road points are not in pairs');
+  const nodes: Vec2[] = new Array<Vec2>(flat.length / 2);
+  let x = 0;
+  let y = 0;
+  for (let i = 0; i < flat.length; i += 2) {
+    x += flat[i]!;
+    y += flat[i + 1]!;
+    nodes[i / 2] = [x / 10, y / 10];
+  }
+  const roads = z.roads!.map((r) => {
+    const p = new Array<number>(r.p.length);
+    let at = 0;
+    r.p.forEach((d, k) => (p[k] = at = k === 0 ? d : at + d));
+    if (p.some((i) => i < 0 || i >= nodes.length)) throw new Error('Zone file: a road points past the nodes');
+    return { ...r, p };
+  });
+  return { nodes, roads };
 }
 
 function gridOf(g: ZoneGrid): ZoneGrid {

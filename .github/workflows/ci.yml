@@ -48,6 +48,24 @@ jobs:
             || { echo "The tiles in public/zones/zone1-post-office/ differ from the pipeline output. Run npm run zone, don't hand-edit."; exit 1; }
           echo "zone1-post-office.json and its tiles match the pipeline output."
 
+  city:
+    name: City zone rebuilds from the pinned OSM extracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Rebuild the city zone (Map C2b) and compare
+        run: |
+          python -I tools/build_zone.py data/osm/ilorin_2026-12-16.json.gz "$RUNNER_TEMP/ilorin.json" content/zones/ilorin.overrides.json
+          cmp "$RUNNER_TEMP/ilorin.json" public/zones/ilorin.json \
+            || { echo "public/zones/ilorin.json differs from the pipeline output. Run npm run zone, don't hand-edit."; exit 1; }
+          diff -r "$RUNNER_TEMP/ilorin" public/zones/ilorin > /dev/null \
+            || { echo "The tiles in public/zones/ilorin/ differ from the pipeline output. Run npm run zone, don't hand-edit."; exit 1; }
+          echo "ilorin.json and its tiles match the pipeline output."
+
   app:
     name: Typecheck, lint, unit tests, build
     runs-on: ubuntu-latest
@@ -100,7 +118,7 @@ jobs:
     # One check that is green only when every job above is: the one to require before merging.
     name: All checks passed
     if: always()
-    needs: [secrets, zone, app, e2e]
+    needs: [secrets, zone, city, app, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
