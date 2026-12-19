@@ -182,6 +182,8 @@ FLY_GAP = 0.8  # between the deck's edge and a ground road's edge
 FLY_CROSS = 30.0  # degrees: a road meeting the flyover at less than this runs alongside it, not under it
 FLY_LOW = 0.6  # metres: below this rise the ramp's foot is shared with the ground (keep in step with flyovers.ts)
 FLY_LEAD = 50.0  # metres before the ramp reaches FLY_LOW over which the ground roads alongside move out
+FLY_GRADE_MAX = 0.10  # a ramp that has to be steeper than this leaves the bridge on the ground
+FLY_JOIN_GAP = 10.0  # metres between a ramp's foot and the next road that joins the road it runs on
 
 
 def _cross_t(a, b, c, d):
@@ -218,6 +220,116 @@ def _layer(t):
         return int(t.get("layer", "1"))
     except ValueError:
         return 1
+
+
+def _ramps_ahead(roads, out_nodes, flyovers):
+    """Map C2b: OSM often marks only a bridge's span, and its ramps are the roads that carry on from its ends.
+    Where a bridge is too short for its ramps, each runs on along the road straight ahead (taken into the bridge's
+    road), up to FLY_JOIN_GAP before the next road that joins it. A ramp that would still be steeper than
+    FLY_GRADE_MAX leaves the bridge, and the other half of a dual one, on the ground. Returns the flyovers kept,
+    with their crossings measured along the longer roads."""
+    ramp = 1.5 * FLY_CLEAR / FLY_GRADE
+    shortest = 1.5 * FLY_CLEAR / FLY_GRADE_MAX
+    at = defaultdict(set)
+    for ri, r in enumerate(roads):
+        for i in r["p"]:
+            at[i].add(ri)
+
+    def pts(r):
+        return [out_nodes[i] for i in r["p"]]
+
+    def length(P):
+        return sum(math.dist(a, b) for a, b in zip(P, P[1:]))
+
+    def ahead(fi, start):
+        """The road straight on from one end of road fi: (its index, the metres of it a ramp may use), or None."""
+        f = roads[fi]
+        joint, prev = (f["p"][0], f["p"][1]) if start else (f["p"][-1], f["p"][-2])
+        others = at[joint] - {fi}
+        if len(others) != 1:
+            return None
+        gi = next(iter(others))
+        g = roads[gi]
+        if g.get("rb") or g.get("br") or g["p"].count(joint) != 1 or joint not in (g["p"][0], g["p"][-1]):
+            return None
+        at_end = g["p"][-1] == joint
+        # A one-way road carries on only in the bridge's direction.
+        if (f.get("ow") or g.get("ow")) and not (f.get("ow") and g.get("ow") and start == at_end):
+            return None
+        seq = g["p"][::-1] if at_end else g["p"]
+        a, b, c = out_nodes[prev], out_nodes[joint], out_nodes[seq[1]]
+        u, v = (b[0] - a[0], b[1] - a[1]), (c[0] - b[0], c[1] - b[1])
+        if abs(math.degrees(math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]))) > 35:
+            return None
+        acc = 0.0
+        for k in range(1, len(seq)):
+            acc += math.dist(out_nodes[seq[k - 1]], out_nodes[seq[k]])
+            if len(at[seq[k]]) > 1 or k == len(seq) - 1 or acc > ramp + 10:
+                break
+        return gi, max(0.0, acc - FLY_JOIN_GAP)
+
+    plans = {}
+    for fi, cover in flyovers:
+        L = length(pts(roads[fi]))
+        lo = min(s - h for s, h in cover)
+        hi = max(s + h for s, h in cover)
+        plan = {}
+        for start, room in ((True, lo), (False, L - hi)):
+            need = ramp + 5.0 - room
+            if need <= 0:
+                continue
+            got = ahead(fi, start)
+            take = min(need, got[1]) if got else 0.0
+            if room + take - 5.0 < shortest:
+                plan = None
+                break
+            if take > 0.5:
+                plan[start] = (got[0], take)
+        plans[fi] = plan
+    # The other half of a dual flyover stays down with it.
+    down = {fi for fi, plan in plans.items() if plan is None}
+    for fi in list(plans):
+        if fi not in down and any(
+                seg_dist(p[0], p[1], a, b) < 12.0
+                for d in down for p in pts(roads[fi]) for a, b in zip(pts(roads[d]), pts(roads[d])[1:])):
+            plans[fi] = None
+    kept = []
+    for fi, cover in flyovers:
+        plan = plans[fi]
+        if plan is None:
+            continue
+        f = roads[fi]
+        for start in (True, False):
+            if start not in plan:
+                continue
+            gi, take = plan[start]
+            g = roads[gi]
+            joint = f["p"][0] if start else f["p"][-1]
+            at_end = g["p"][-1] == joint
+            seq = g["p"][::-1] if at_end else list(g["p"])
+            acc = 0.0
+            for k in range(1, len(seq)):
+                a, b = out_nodes[seq[k - 1]], out_nodes[seq[k]]
+                d = math.dist(a, b)
+                if acc + d >= take:
+                    if acc + d - take > 0.5:  # a new node where the ramp's foot is
+                        t = (take - acc) / d
+                        out_nodes.append([round(a[0] + (b[0] - a[0]) * t, 1), round(a[1] + (b[1] - a[1]) * t, 1)])
+                        seq.insert(k, len(out_nodes) - 1)
+                    break
+                acc += d
+            piece, rest = seq[:k + 1], seq[k:]
+            g["p"] = rest[::-1] if at_end else rest
+            if start:
+                f["p"] = piece[::-1][:-1] + f["p"]
+                shift = length([out_nodes[i] for i in piece])
+                cover = [(s + shift, h) for s, h in cover]
+            else:
+                f["p"] = f["p"] + piece[1:]
+            if not f["n"]:
+                f["n"] = g["n"]
+        kept.append((fi, cover))
+    return kept
 
 
 def raise_flyovers(roads, out_nodes):
@@ -262,6 +374,7 @@ def raise_flyovers(roads, out_nodes):
                 acc += L
         if cover:
             flyovers.append((fi, cover))
+    flyovers = _ramps_ahead(roads, out_nodes, flyovers)
     for fi, cover in flyovers:
         f = roads[fi]
         _densify(f, out_nodes, FLY_STEP)
@@ -338,6 +451,7 @@ def raise_flyovers(roads, out_nodes):
     ring_nodes = {i for r in roads if r.get("rb") for i in r["p"]}
     reach = max(f["w"] for f, _, _ in decks) + FLY_MARGIN + 14.0 + 10.0
     deck_boxes = [box(P, reach) for _, P, _ in decks]
+    ends = {f["p"][k] for f, _, _ in decks for k in (0, -1)}
     for g in roads:
         if g.get("br") or g.get("rb"):
             continue
@@ -346,6 +460,9 @@ def raise_flyovers(roads, out_nodes):
             continue
         _densify(g, out_nodes, 8.0, lambda a, b: min(nearest((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)[0][0],
                                                      nearest(*a)[0][0], nearest(*b)[0][0]) < reach)
+        # Map C2b: a road carrying on from a deck's end isn't alongside it.
+        if ends.intersection(g["p"]):
+            continue
         moves = []
         for k, ni in enumerate(g["p"]):
             if ni in fly_nodes or ni in ring_nodes:
