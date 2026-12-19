@@ -1,0 +1,105 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+import { RoadNetwork } from '../../src/world/roads';
+import { WRONG_WAY, routeTree } from '../../src/world/routing';
+import { buildSpots } from '../../src/world/spots';
+import { parseArea, parseZone } from '../../src/world/zone';
+import { realZone } from './fixtures';
+
+// Map C2b: the city zone `ilorin`, built by tools/build_zone.py from the city's OSM extract plus zone 1's. The
+// game loads it only with ?city (C2b-2); these checks keep the data sound until then.
+const DIR = 'public/zones';
+const indexText = readFileSync(`${DIR}/ilorin.json`, 'utf8');
+const city = parseZone(JSON.parse(indexText));
+const zone1 = realZone();
+const roads = new RoadNetwork(city);
+const spots = buildSpots(city, roads);
+const tileFiles = readdirSync(`${DIR}/ilorin`).filter((f) => /^t-?\d+_-?\d+\.json$/.test(f));
+const tileText = new Map(tileFiles.map((f) => [f, readFileSync(`${DIR}/ilorin/${f}`, 'utf8')]));
+const areas = [...tileText.values()].map((t) => parseArea(JSON.parse(t)));
+
+// Reading 6,600 tiles and routing over 130,000 road points takes a while.
+describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
+  it('reads back its compact road points', () => {
+    expect(JSON.parse(indexText).enc).toBe('d1');
+    expect(city.nodes.length).toBeGreaterThan(100_000);
+    expect(city.roads.length).toBeGreaterThan(15_000);
+    for (const r of city.roads) for (const i of r.p) expect(city.nodes[i]).toBeDefined();
+  });
+
+  it('keeps zone 1 where it is: same origin, same roads, same story places', () => {
+    const at = new Map(city.nodes.map(([x, y]) => [`${x},${y}`, true]));
+    for (const r of zone1.roads)
+      for (const i of r.p) {
+        const [x, y] = zone1.nodes[i]!;
+        expect(at.has(`${x},${y}`), `zone 1 road point ${x},${y}`).toBe(true);
+      }
+    expect(city.spots).toEqual(zone1.spots);
+    expect(city.notebook).toEqual(zone1.notebook);
+  });
+
+  it('covers the whole city box', () => {
+    const [x0, y0, x1, y1] = city.bounds;
+    expect(x1 - x0).toBeGreaterThan(20_000);
+    expect(y1 - y0).toBeGreaterThan(17_000);
+  });
+
+  it('joins nearly every road into one network', () => {
+    // 94.7% at the 2026-12-16 extract: the rest are short streets OSM leaves unjoined, or cut at the box edge.
+    const onRoads = new Set(city.roads.flatMap((r) => r.p)).size;
+    expect(roads.mainNodes.length / onRoads).toBeGreaterThan(0.93);
+  });
+
+  it('reaches every pickup stop from every other, by legal roads', () => {
+    const zone1Roads = new RoadNetwork(zone1);
+    expect(spots.map((s) => s.name)).toEqual(buildSpots(zone1, zone1Roads).map((s) => s.name));
+    for (const s of spots) {
+      const tree = routeTree(roads, s.node);
+      // Zone 1's edge cut three stops off (R5); the city's roads reach past it.
+      for (const f of spots) expect(tree.cost[f.node]!, `${f.name} to ${s.name}`).toBeLessThan(WRONG_WAY);
+    }
+  });
+
+  it('has junctions with name plates and signposts across the city', () => {
+    const junctions = areas.flatMap((a) => a.junctions);
+    expect(junctions.length).toBeGreaterThan(1000);
+    const [zx0, zy0, zx1, zy1] = zone1.bounds;
+    const outside = junctions.filter((j) => j.x < zx0 || j.x > zx1 || j.y < zy0 || j.y > zy1);
+    expect(outside.length).toBeGreaterThan(junctions.length / 2);
+  });
+
+  it('keeps zone 1 alone furnished with buildings until C3', () => {
+    const [zx0, zy0, zx1, zy1] = zone1.bounds;
+    let buildings = 0;
+    for (const a of areas) {
+      for (const b of a.buildings) {
+        buildings++;
+        expect(b[1]! > zx0 - 50 && b[1]! < zx1 + 50 && b[2]! > zy0 - 50 && b[2]! < zy1 + 50).toBe(true);
+      }
+    }
+    expect(buildings).toBe(zone1.buildings.length);
+  });
+
+  it('stays inside its size budget', () => {
+    // The index loads at boot; tiles load as the keke moves (PRD: zone load under 10 s on the target phone).
+    expect(gzipSync(indexText).length).toBeLessThan(700_000);
+    let total = 0;
+    for (const [f, text] of tileText) {
+      const n = gzipSync(text).length;
+      expect(n, f).toBeLessThan(40_000);
+      total += n;
+    }
+    expect(total).toBeLessThan(5_000_000);
+    expect(city.tiles!.keys.length).toBe(tileFiles.length);
+  });
+
+  it("reads back the tiles' compact heights", () => {
+    const withGround = areas.filter((a) => a.heights);
+    expect(withGround.length).toBeGreaterThan(6000);
+    for (const a of withGround) {
+      expect(a.heights!.h.length % a.heights!.w).toBe(0);
+      for (const v of a.heights!.h) expect(v).toBeGreaterThanOrEqual(0);
+    }
+  });
+});

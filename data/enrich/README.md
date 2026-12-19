@@ -3,6 +3,11 @@
 `zone1-post-office.json` is written by `tools/fetch_zone_data.py` and read by `tools/build_zone.py`
 (standard library only, so CI can rebuild the zone without extra packages).
 
+`ilorin.json.gz` (Map C2b) holds land cover alone (`cover`, as below) for the city box 4.45-4.64 E, 8.40-8.56 N plus
+about 440 m, gzipped. It is cut from the same ESA WorldCover tile (N06E003) on the same 10 m grid; over zone 1's
+box it matches `zone1-post-office.json`'s cover cell for cell. The city zone takes its buildings and trees from
+`zone1-post-office.json` until C3.
+
 - `buildings`: `[source, height, lon, lat, lon, lat, ...]`, one closed ring each. Source is `o` (OpenStreetMap),
   `g` (Google Open Buildings) or `m` (Microsoft ML Buildings), as conflated by Overture Maps. Height is in
   metres from Google Open Buildings 2.5D, or `null` where it has none (the build then guesses storeys).

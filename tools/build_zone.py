@@ -8,14 +8,19 @@ The optional overrides file holds hand-checked fixes (road names, area names); s
 content/zones/<id>.overrides.json. Junctions, name plates and signposts (NAV-2, NAV-3) are
 computed only when an overrides file is given.
 
-The OSM export can be downloaded with:
+The zone is picked by the output's file name (see ZONES): zone1-post-office.json or ilorin.json. The OSM
+export may be gzipped (.json.gz).
+
+Zone 1's OSM export can be downloaded with:
     https://api.openstreetmap.org/api/0.6/map.json?bbox=LEFT,BOTTOM,RIGHT,TOP
+The city's comes from the Overpass API; data/osm/README.md has the query.
 
 Map data (c) OpenStreetMap contributors, ODbL 1.0. https://www.openstreetmap.org/copyright
 The game must show that credit wherever this data is used.
 """
 import array
 import difflib
+import gzip
 import hashlib
 import json
 import math
@@ -26,7 +31,20 @@ import sys
 from collections import defaultdict
 
 # ---- Zone settings (Prologue / Stage 1: Post Office + Unity Road) ----------
-BBOX = (4.550, 8.476, 4.572, 8.494)  # left, bottom, right, top (lon/lat)
+BBOX = (4.550, 8.476, 4.572, 8.494)  # zone 1's box: left, bottom, right, top (lon/lat)
+# Map C2b: the zones this tool builds, picked by the output file's name. Every zone keeps zone 1's centre as
+# (0, 0), so positions, saves and story places line up between them. `furnish` is the box that gets buildings,
+# trees, shop fronts, walls, worship, canopies and stalls (C3 brings the rest of the city's). `also` names more
+# OSM extracts in data/osm whose elements join the first (the first wins where both have one); story places are
+# looked up in the last of them, zone 1's, so they stay where zone 1 has them. `compact` writes the index's road
+# points compactly (see encode_index).
+ZONES = {
+    "zone1-post-office": {"title": "Post Office & Unity Road", "box": BBOX, "furnish": BBOX,
+                          "enrich": "zone1-post-office", "cover": "zone1-post-office", "also": [], "compact": False},
+    "ilorin": {"title": "Ilorin", "box": (4.45, 8.40, 4.64, 8.56), "furnish": BBOX,
+               "enrich": "zone1-post-office", "cover": "ilorin", "also": ["zone1-post-office_2026-11-07.json"],
+               "compact": True},
+}
 SCALE = 1.0  # true size (owner, 2026-12-14): at 0.65, roads drawn at game width crushed real buildings
 FLOOR_H = 2.9  # metres per storey in game units
 
@@ -208,6 +226,15 @@ def raise_flyovers(roads, out_nodes):
     def pts(r):
         return [out_nodes[i] for i in r["p"]]
 
+    def box(P, m=0.0):
+        xs, ys = [p[0] for p in P], [p[1] for p in P]
+        return min(xs) - m, min(ys) - m, max(xs) + m, max(ys) + m
+
+    def overlap(a, b):
+        return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
+
+    # Map C2b: roads whose boxes don't overlap can't cross, so they are skipped (the city has 17,700 roads).
+    boxes = [box(pts(r)) for r in roads]
     flyovers = []
     for fi, f in enumerate(roads):
         if not f.get("br"):
@@ -216,7 +243,7 @@ def raise_flyovers(roads, out_nodes):
         P = pts(f)
         cover = []
         for gi, g in enumerate(roads):
-            if gi == fi or g.get("br") or own.intersection(g["p"]):
+            if gi == fi or g.get("br") or not overlap(boxes[fi], boxes[gi]) or own.intersection(g["p"]):
                 continue
             Q = pts(g)
             acc = 0.0
@@ -310,8 +337,12 @@ def raise_flyovers(roads, out_nodes):
     fly_nodes = {i for f, _, _ in decks for i in f["p"]}
     ring_nodes = {i for r in roads if r.get("rb") for i in r["p"]}
     reach = max(f["w"] for f, _, _ in decks) + FLY_MARGIN + 14.0 + 10.0
+    deck_boxes = [box(P, reach) for _, P, _ in decks]
     for g in roads:
         if g.get("br") or g.get("rb"):
+            continue
+        # Map C2b: a road nowhere within reach of a deck has nothing to move.
+        if not any(overlap(box(pts(g)), b) for b in deck_boxes):
             continue
         _densify(g, out_nodes, 8.0, lambda a, b: min(nearest((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)[0][0],
                                                      nearest(*a)[0][0], nearest(*b)[0][0]) < reach)
@@ -354,10 +385,23 @@ def road_dist(r, out_nodes, x, y):
 
 def check_names(roads, out_nodes, clues, owner_names):
     """Names unnamed streets from nearby addresses (marking them "ns": "a") and returns a report per name."""
+    # Map C2b: a road's box is tried before its distance (the city has 17,700 roads); the answers are the same.
+    boxes = {}
+
+    def close(r, x, y, m):
+        b = boxes.get(id(r))
+        if b is None:
+            xs = [out_nodes[i][0] for i in r["p"]]
+            ys = [out_nodes[i][1] for i in r["p"]]
+            b = boxes[id(r)] = (min(xs), min(ys), max(xs), max(ys))
+        if x < b[0] - m or x > b[2] + m or y < b[1] - m or y > b[3] + m:
+            return False
+        return road_dist(r, out_nodes, x, y) < m
+
     named = [r for r in roads if r["n"]]
     near_named = []  # for each clue: is it explained by a named road close by?
     for name, x, y in clues:
-        near_named.append(any(same_street(name, r["n"]) and road_dist(r, out_nodes, x, y) < CLUE_NEAR for r in named))
+        near_named.append(any(same_street(name, r["n"]) and close(r, x, y, CLUE_NEAR) for r in named))
 
     # Unnamed streets: a name needs 2+ agreeing clues close by that no named road already explains.
     inferred = defaultdict(int)
@@ -365,7 +409,7 @@ def check_names(roads, out_nodes, clues, owner_names):
         if r["n"] or r.get("rb"):
             continue
         votes = [c[0] for c, explained in zip(clues, near_named)
-                 if not explained and road_dist(r, out_nodes, c[1], c[2]) < INFER_NEAR]
+                 if not explained and close(r, c[1], c[2], INFER_NEAR)]
         if len(votes) < 2:
             continue
         best = max(votes, key=lambda v: sum(same_street(v, w) for w in votes))
@@ -380,13 +424,13 @@ def check_names(roads, out_nodes, clues, owner_names):
     report = []
     for name in sorted({r["n"] for r in roads if r["n"]}):
         mine = [r for r in roads if r["n"] == name]
-        near_clues = [c for c in clues if any(road_dist(r, out_nodes, c[1], c[2]) < CLUE_NEAR for r in mine)]
+        near_clues = [c for c in clues if any(close(r, c[1], c[2], CLUE_NEAR) for r in mine)]
         agree = sum(same_street(name, c[0]) for c in near_clues)
         others = defaultdict(int)
         for c in near_clues:
             # A clue for another street that runs close by (the main road at a corner) is no dispute.
             if not same_street(name, c[0]) and not any(
-                    r2["n"] != name and same_street(c[0], r2["n"]) and road_dist(r2, out_nodes, c[1], c[2]) < CLUE_NEAR
+                    r2["n"] != name and same_street(c[0], r2["n"]) and close(r2, c[1], c[2], CLUE_NEAR)
                     for r2 in roads if r2["n"]):
                 others[c[0]] += 1
         rival, rival_n = max(others.items(), key=lambda kv: kv[1]) if others else ("", 0)
@@ -506,10 +550,18 @@ def build_junctions(out_nodes, roads, roundabouts, targets):
             i = parent[i]
         return i
 
-    for a_i, a in enumerate(points):
-        for b in points[a_i + 1:]:
-            if dist(out_nodes[a], out_nodes[b]) < CLUSTER:
-                parent[root(a)] = root(b)
+    # Map C2b: pairs are found through a grid of CLUSTER cells, not by trying every pair (22,000 points in the
+    # city); the groups come out the same.
+    cells = defaultdict(list)
+    for a in points:
+        cells[(math.floor(out_nodes[a][0] / CLUSTER), math.floor(out_nodes[a][1] / CLUSTER))].append(a)
+    for a in points:
+        gx, gy = math.floor(out_nodes[a][0] / CLUSTER), math.floor(out_nodes[a][1] / CLUSTER)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for b in cells.get((gx + dx, gy + dy), ()):
+                    if b > a and dist(out_nodes[a], out_nodes[b]) < CLUSTER:
+                        parent[root(a)] = root(b)
     groups = defaultdict(list)
     for i in points:
         groups[root(i)].append(i)
@@ -546,13 +598,22 @@ WALL_SETBACK = (2.5, 14.0)  # houses set back this far from their road get a com
 WALL_GATE = 2.6  # width of the metal gate facing each house
 
 
-def load_enrich(zone_id):
-    """Buildings, heights and trees from tools/fetch_zone_data.py, if the zone has them."""
-    path = os.path.join(ENRICH_DIR, zone_id + ".json")
-    if not os.path.exists(path):
-        return None
+def load_json(path):
+    """A JSON file, gzipped or not."""
+    if path.endswith(".gz"):
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            return json.load(f)
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def load_enrich(zone_id):
+    """Buildings, heights and trees from tools/fetch_zone_data.py, if the zone has them."""
+    for ext in (".json", ".json.gz"):
+        path = os.path.join(ENRICH_DIR, zone_id + ext)
+        if os.path.exists(path):
+            return load_json(path)
+    return None
 
 
 def shop_fronts_and_walls(buildings, roads, nodes, grid, cell, in_building):
@@ -1125,6 +1186,21 @@ def place_potholes(out_nodes, roads, roundabouts, junctions):
     """Potholes along the roads, the same on every build: [x, y, radius, deep (0 or 1)]."""
     rnd = random.Random(POTHOLE_SEED)
     out = []
+
+    # Map C2b: junctions and potholes already placed are looked up in grids of the clearance's size (the same
+    # answers as trying them all, which took minutes over the city).
+    def cell(x, y, size):
+        return math.floor(x / size), math.floor(y / size)
+
+    def near(grid, x, y, size):
+        gx, gy = cell(x, y, size)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                yield from grid.get((gx + dx, gy + dy), ())
+
+    jgrid, pgrid = defaultdict(list), defaultdict(list)
+    for j in junctions:
+        jgrid[cell(j["x"], j["y"], POTHOLE_CLEAR_JUNCTION)].append(j)
     for r in roads:
         if r.get("rb") or r.get("rise"):
             continue
@@ -1147,13 +1223,16 @@ def place_potholes(out_nodes, roads, roundabouts, junctions):
                 ux, uy = dx / seg, dy / seg
                 x = a[0] + dx * t - uy * side * room
                 y = a[1] + dy * t + ux * side * room
-                if any(math.hypot(x - j["x"], y - j["y"]) < POTHOLE_CLEAR_JUNCTION for j in junctions):
+                if any(math.hypot(x - j["x"], y - j["y"]) < POTHOLE_CLEAR_JUNCTION
+                       for j in near(jgrid, x, y, POTHOLE_CLEAR_JUNCTION)):
                     continue
                 if any(math.hypot(x - rb["x"], y - rb["y"]) < rb["r"] + POTHOLE_CLEAR_ROUNDABOUT for rb in roundabouts):
                     continue
-                if any(math.hypot(x - q[0], y - q[1]) < POTHOLE_GAP for q in out):
+                if any(math.hypot(x - q[0], y - q[1]) < POTHOLE_GAP for q in near(pgrid, x, y, POTHOLE_GAP)):
                     continue
-                out.append([round(x, 1), round(y, 1), round(rad, 2), deep])
+                q = [round(x, 1), round(y, 1), round(rad, 2), deep]
+                out.append(q)
+                pgrid[cell(q[0], q[1], POTHOLE_GAP)].append(q)
             run += seg
     return out
 
@@ -1470,10 +1549,12 @@ def cover_patch(cv, x0, y0, x1, y1):
             "c": "".join(cv["c"][j * cv["cols"] + i0:j * cv["cols"] + i1 + 1] for j in range(j0, j1 + 1))}
 
 
-def write_tiles(zone, folder):
+def write_tiles(zone, folder, compact=False):
     """Moves the per-area data out of `zone` into `folder`/t<col>_<row>.json, one file per tile of TILE
     metres (col = floor(x / TILE), row = floor(y / TILE)). Each item belongs to the tile of its centre;
-    worship keeps its building index, now counted within the tile. The index lists the tiles that exist."""
+    worship keeps its building index, now counted within the tile. The index lists the tiles that exist.
+    `compact` (Map C2b) writes each height patch as whole decimetres, each the step from the one before (`d`
+    in place of `h`; src/world/zone.ts decodes it)."""
     def key(x, y):
         return (math.floor(x / TILE), math.floor(y / TILE))
 
@@ -1509,7 +1590,7 @@ def write_tiles(zone, folder):
     if ground:
         for k, patch in terrain_patches(ground).items():
             part(k, "buildings")
-            tiles[k]["heights"] = patch
+            tiles[k]["heights"] = compact_heights(patch) if compact else patch
             cv = zone.get("cover")
             if cv:
                 x0 = ground["x0"] + patch["i"] * ground["step"]
@@ -1540,11 +1621,51 @@ def write_tiles(zone, folder):
     return len(tiles)
 
 
+def compact_heights(patch):
+    """A height patch {i, j, w, h} as {i, j, w, d}: whole decimetres, each the step from the one before."""
+    d, prev = [], 0
+    for v in patch["h"]:
+        q = round(v * 10)
+        d.append(q - prev)
+        prev = q
+    return {"i": patch["i"], "j": patch["j"], "w": patch["w"], "d": d}
+
+
+def encode_index(zone):
+    """Map C2b: the index's road points as whole decimetres, each the step from the one before, and each road's
+    points as the step from its previous point index ("enc": "d1"; src/world/zone.ts decodes them). Positions
+    are already rounded to 0.1 m, so nothing moves; the city's index halves gzipped. tools/junction_review.py
+    decodes it too."""
+    out = dict(zone)
+    flat, px, py = [], 0, 0
+    for x, y in zone["nodes"]:
+        qx, qy = round(x * 10), round(y * 10)
+        flat += [qx - px, qy - py]
+        px, py = qx, qy
+    out["enc"] = "d1"
+    out["nodes"] = flat
+    out["roads"] = [{**r, "p": [r["p"][0]] + [b - a for a, b in zip(r["p"], r["p"][1:])]} for r in zone["roads"]]
+    return out
+
+
 def main(src, dst, overrides_path=None):
     overrides = json.load(open(overrides_path, encoding="utf-8")) if overrides_path else {}
     name_fixes = overrides.get("roadNames", {})
-    data = json.load(open(src, encoding="utf-8"))
-    els = data["elements"]
+    zone_id = os.path.basename(dst).split(".")[0]
+    cfg = ZONES.get(zone_id, ZONES["zone1-post-office"])
+    if zone_id not in ZONES:
+        zone_id = "zone1-post-office"
+    box, furnish = cfg["box"], cfg["furnish"]
+    els = load_json(src)["elements"]
+    story_els = els
+    if cfg["also"]:
+        seen = {(e["type"], e["id"]) for e in els}
+        for extra in cfg["also"]:
+            story_els = load_json(os.path.join(os.path.dirname(os.path.abspath(src)), extra))["elements"]
+            for e in story_els:
+                if (e["type"], e["id"]) not in seen:
+                    seen.add((e["type"], e["id"]))
+                    els.append(e)
     nodes = {e["id"]: e for e in els if e["type"] == "node"}
     ways = [e for e in els if e["type"] == "way"]
 
@@ -1556,8 +1677,12 @@ def main(src, dst, overrides_path=None):
     def proj(n):
         return ((n["lon"] - lon0) * kx, (n["lat"] - lat0) * ky)
 
-    def inside(n, m=0.0):
-        return (BBOX[0] - m <= n["lon"] <= BBOX[2] + m) and (BBOX[1] - m <= n["lat"] <= BBOX[3] + m)
+    def inside(n, m=0.0, b=box):
+        return (b[0] - m <= n["lon"] <= b[2] + m) and (b[1] - m <= n["lat"] <= b[3] + m)
+
+    def furnished(n):
+        """Inside the box that gets buildings and the rest (the whole zone for zone 1)."""
+        return inside(n, 0.0, furnish)
 
     # ---------------- Roads -----------------------------------------------
     node_index = {}
@@ -1688,7 +1813,8 @@ def main(src, dst, overrides_path=None):
     rnd = random.Random(7)
     buildings = []
     dropped = trimmed = 0
-    enrich = load_enrich("zone1-post-office") if overrides_path else None
+    enrich = load_enrich(cfg["enrich"]) if overrides_path else None
+    cover_src = load_enrich(cfg["cover"]) if overrides_path else None
 
     def push_out(x, y):
         """Moves a corner that sits on a road back to TRIM_GAP from the road's edge."""
@@ -1735,7 +1861,7 @@ def main(src, dst, overrides_path=None):
     # pulled back to its edge instead of the whole building being dropped.
     for b in (enrich or {}).get("buildings", []):
         ring = [{"lon": b[i], "lat": b[i + 1]} for i in range(2, len(b), 2)]
-        if len(ring) < 4 or not all(inside(n) for n in ring):
+        if len(ring) < 4 or not all(furnished(n) for n in ring):
             continue
         pts = [proj(n) for n in ring[:-1]]
         moved = False
@@ -1754,7 +1880,7 @@ def main(src, dst, overrides_path=None):
         ids = [n for n in w["nodes"] if n in nodes]
         if len(ids) < 4 or ids[0] != ids[-1]:
             continue
-        if not all(inside(nodes[n]) for n in ids):
+        if not all(furnished(nodes[n]) for n in ids):
             continue
         pts = [proj(nodes[n]) for n in ids[:-1]]
         try:
@@ -1780,12 +1906,12 @@ def main(src, dst, overrides_path=None):
         else:
             continue
         if e["type"] == "node":
-            if not inside(e):
+            if not furnished(e):
                 continue
             x, y = proj(e)
         elif e["type"] == "way":
             ns = [nodes[n] for n in e["nodes"] if n in nodes]
-            if not ns or not all(inside(n) for n in ns):
+            if not ns or not all(furnished(n) for n in ns):
                 continue
             ps = [proj(n) for n in ns]
             x, y = sum(p[0] for p in ps) / len(ps), sum(p[1] for p in ps) / len(ps)
@@ -1818,7 +1944,7 @@ def main(src, dst, overrides_path=None):
 
     trees = []
     for lon, lat, hgt in (enrich or {}).get("trees", []):
-        if not inside({"lon": lon, "lat": lat}):
+        if not furnished({"lon": lon, "lat": lat}):
             continue
         x, y = proj({"lon": lon, "lat": lat})
         if road_dist(x, y) > 1.0 and not in_building(x, y) and not any(
@@ -1838,7 +1964,7 @@ def main(src, dst, overrides_path=None):
 
     # ---------------- Spots & notebook ------------------------------------
     named = []
-    for e in els:
+    for e in story_els:
         nm = e.get("tags", {}).get("name")
         if not nm:
             continue
@@ -1885,8 +2011,8 @@ def main(src, dst, overrides_path=None):
     xs = [n[0] for n in out_nodes]
     ys = [n[1] for n in out_nodes]
     zone = {
-        "id": "zone1-post-office",
-        "title": "Post Office & Unity Road",
+        "id": zone_id,
+        "title": cfg["title"],
         "scale": SCALE,
         "floorH": FLOOR_H,
         "bounds": [round(min(xs)), round(min(ys)), round(max(xs)), round(max(ys))],
@@ -1914,9 +2040,9 @@ def main(src, dst, overrides_path=None):
         zone["medians"] = medians
         zone["terrain"] = build_terrain(
             zone["bounds"], lambda x, y: (lon0 + x / kx, lat0 + y / ky), SCALE)
-        if (enrich or {}).get("cover"):
+        if (cover_src or {}).get("cover"):
             zone["cover"] = build_cover(
-                zone["bounds"], lambda x, y: (lon0 + x / kx, lat0 + y / ky), enrich["cover"])
+                zone["bounds"], lambda x, y: (lon0 + x / kx, lat0 + y / ky), cover_src["cover"])
     if name_report is not None:
         # How sure each street name is; read by the junction review page, not by the game.
         zone["nameCheck"] = name_report
@@ -1926,10 +2052,10 @@ def main(src, dst, overrides_path=None):
     pothole_count = len(zone.get("potholes", []))
     tile_count = 0
     if dst.endswith(".json"):
-        tile_count = write_tiles(zone, dst[:-len(".json")])
+        tile_count = write_tiles(zone, dst[:-len(".json")], cfg["compact"])
     with open(dst, "w", encoding="utf-8", newline="\n") as f:
         if dst.endswith(".json"):
-            json.dump(zone, f, separators=(",", ":"))
+            json.dump(encode_index(zone) if cfg["compact"] else zone, f, separators=(",", ":"))
             f.write("\n")
         else:
             f.write("// Generated by tools/build_zone.py. Map data (c) OpenStreetMap contributors, ODbL 1.0.\n")

@@ -22,8 +22,26 @@ VIEW = 90.0  # game metres either side of the junction in the mini map
 COMPASS = ["east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east"]
 
 
+def decode_index(zone):
+    """Map C2b: undoes build_zone.py's compact index ("enc": "d1"); kept in step with encode_index there."""
+    if zone.get("enc") != "d1":
+        return zone
+    f, nodes, x, y = zone["nodes"], [], 0, 0
+    for i in range(0, len(f), 2):
+        x, y = x + f[i], y + f[i + 1]
+        nodes.append([x / 10, y / 10])
+    roads = []
+    for r in zone["roads"]:
+        p, acc = [], 0
+        for k, d in enumerate(r["p"]):
+            acc = d if k == 0 else acc + d
+            p.append(acc)
+        roads.append({**r, "p": p})
+    return {**zone, "nodes": nodes, "roads": roads}
+
+
 def main(src, dst):
-    z = json.load(open(src, encoding="utf-8"))
+    z = decode_index(json.load(open(src, encoding="utf-8")))
     scale = z["scale"]
     kx = math.cos(math.radians(LAT0)) * 111320.0 * scale
     ky = 110540.0 * scale
