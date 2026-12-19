@@ -11,7 +11,7 @@ import { browserStore } from './platform/storage';
 import { createMarkers } from './render/markers';
 import { createScene, type GameScene } from './render/scene';
 import { Potholes } from './sim/potholes';
-import { createTraffic, pushOutOfTraffic, stepTraffic } from './sim/traffic';
+import { createTraffic, keepTrafficNear, pushOutOfTraffic, stepTraffic, TrafficRing } from './sim/traffic';
 import { createVehicle, KEKE, stepVehicle, type VehicleState } from './sim/vehicle';
 import { CHALLENGES } from './story/content';
 import { createWardens, nearestWarden, secondsLeft, stepWardens, wardenRules } from './sim/wardens';
@@ -53,7 +53,9 @@ import {
 } from './render/world';
 import { buildSignPosts } from './render/signs';
 
-const ZONE_URL = `${import.meta.env.BASE_URL}zones/zone1-post-office.json`;
+/** Map C2b: the whole city with `?city` in the address, until C3 makes it the default. */
+const CITY = new URLSearchParams(location.search).has('city');
+const ZONE_URL = `${import.meta.env.BASE_URL}zones/${CITY ? 'ilorin' : 'zone1-post-office'}.json`;
 const CONFIG_URL = configUrl(import.meta.env.BASE_URL);
 
 /** Read-only handle for tests and debugging. Holds no personal data. */
@@ -64,6 +66,8 @@ interface DebugHandle {
   stats?: { calls: number; triangles: number };
   /** Traffic and warden state, for tests. */
   traffic?: number;
+  /** Map C2b: where the other vehicles are, for tests. */
+  cars?: [number, number][];
   /** Street name plates and signposts of the tiles furnished now (NAV-2, NAV-3), for tests. */
   signs?: { x: number; y: number; plates: string[]; blades: string[] }[];
   /** Map C2a: junctions of the furnished tiles (plates and signpost data), for tests. */
@@ -202,7 +206,7 @@ async function boot(): Promise<void> {
       if (area.heights) terrain.addPatch(c, r, area.heights);
       potholesRef?.add(k, area.potholes);
       potholesChanged = true;
-      minimapRef?.addArea(area);
+      minimapRef?.tileLoaded(c, r);
       fullMapRef?.changed();
     },
     unloaded: (k) => {
@@ -314,7 +318,16 @@ async function boot(): Promise<void> {
   // Story places look for clear kerbs near the pickup spots: their tiles come first.
   await streamer.ensure([startPose(zone, roads), ...zone.spots], STORY_REACH);
   const wardens = createWardens(islands);
-  const npcs = createTraffic(roads, zone.nodes, rand, quality.traffic);
+  // Map C2b: in the city, traffic stays around the keke; what falls behind comes back just beyond the fog.
+  const ring = CITY ? new TrafficRing(zone.nodes, roads, quality.fogFar + 20, quality.fogFar + 220) : null;
+  const origin = startPose(zone, roads);
+  const npcs = createTraffic(
+    roads,
+    zone.nodes,
+    rand,
+    quality.traffic,
+    ring ? { ring, x: origin.x, y: origin.y } : undefined,
+  );
   const spots = buildSpots(zone, roads);
   const workshop = placeWorkshop(zone, roads, spots, (x, y) => collide(x, y, 1.2).hit);
   // TIME-1: challenge boards on kerbs clear of the pickup stops and the workshop.
@@ -362,9 +375,12 @@ async function boot(): Promise<void> {
     rand,
   );
   sceneRef = scene;
-  const minimap = createMinimap($<HTMLCanvasElement>('minimap'), $('north'), zone, islands);
+  const minimap = createMinimap($<HTMLCanvasElement>('minimap'), $('north'), zone, islands, {
+    size: tiles.size,
+    roads: (k) => roadTiles.roads.get(k) ?? [],
+    area: (c, r) => streamer.area(c, r),
+  });
   minimapRef = minimap;
-  for (const [, area] of streamer.loadedAreas()) minimap.addArea(area);
   // NAV-5 and CORE-4: where passengers wait, where the rider is going, and Baba's places still to find.
   const liveMarks = (): MapMark[] => {
     const marks: MapMark[] = ride.offers.map((o) => {
@@ -394,6 +410,13 @@ async function boot(): Promise<void> {
       });
     return marks;
   };
+  // Map C2b: the city's full map is named for it (zone 1 keeps the prologue's place names).
+  if (CITY) {
+    $('fullmapName').textContent = zone.title;
+    fullMapEl
+      .querySelector('canvas')
+      ?.setAttribute('aria-label', `Map of ${zone.title} with road names, places and markers`);
+  }
   const fullMap = createFullMap(fullMapEl, {
     zone,
     islands,
@@ -651,6 +674,7 @@ async function boot(): Promise<void> {
       }
       ride.wardenEvents(wardenRules(up ? [] : wardens, changed, player, Math.abs(player.v), dt));
       stepTraffic(npcs, roads, zone.nodes, { x: player.x, y: player.y, level: up }, wardens, dt, rand);
+      if (ring) keepTrafficNear(npcs, ring, roads, zone.nodes, player, rand);
       ride.update(dt, player, step.onRoad);
     }
     const still = paused();
@@ -693,6 +717,10 @@ async function boot(): Promise<void> {
   Object.defineProperty(window.__ona, 'tiles', {
     configurable: true,
     get: () => ({ loaded: streamer.loadedCount, furnished: streamer.furnishedCount, queued: meshQueue.size }),
+  });
+  Object.defineProperty(window.__ona, 'cars', {
+    configurable: true,
+    get: () => npcs.map((n): [number, number] => [n.x, n.y]),
   });
   // R3b: the keke's level (1 up on a flyover's deck), for tests.
   Object.defineProperty(window.__ona, 'level', { configurable: true, get: () => level.level });

@@ -5,9 +5,18 @@
  */
 import type { Island } from '../world/props';
 import type { Vec2, Zone, ZoneArea } from '../world/zone';
-import { drawMark, drawRoadLabel, labelSpots, strokeRoute, token, type Box, type MapMark } from './mapdraw';
+import {
+  drawMark,
+  drawRoadLabel,
+  labelSpots,
+  MAIN_ROAD_W,
+  strokeRoute,
+  token,
+  type Box,
+  type MapMark,
+} from './mapdraw';
 
-/** CSS pixels per game metre. */
+/** CSS pixels per game metre. Zoomed out, the whole zone fits the screen, or this if the zone is small. */
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 5;
 /** Metres across the short side of the screen when the map opens. */
@@ -36,7 +45,10 @@ export interface FullMapDeps {
   want(x0: number, y0: number, x1: number, y1: number): void;
 }
 
-/** Buildings are drawn (and their tiles asked for) only when the view is at most this wide, in metres. */
+/**
+ * Buildings are drawn (and their tiles asked for) only when the view is at most this wide, in metres; so are
+ * side streets and their names (Map C2b: the city has 17,000 roads).
+ */
 const BUILDINGS_SPAN = 3000;
 
 export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
@@ -44,6 +56,21 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
   const g = canvas.getContext('2d')!;
   const { zone, islands } = d;
   const spots = labelSpots(zone, 60);
+  /** Map C2b: each road's box, so roads out of view are skipped. */
+  const roadBoxes = zone.roads.map((r) => {
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const i of r.p) {
+      const [x, y] = zone.nodes[i]!;
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    }
+    return [x0, y0, x1, y1] as const;
+  });
   /** Each building's box, worked out once per tile. */
   const boxes = new WeakMap<ZoneArea, (readonly [number, number, number, number])[]>();
   const boxesOf = (area: ZoneArea) => {
@@ -71,13 +98,14 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
   let cx = 0;
   let cy = 0;
   let scale = 1;
+  let minScale = MIN_SCALE;
   let dpr = 1;
   let queued = false;
   let onClose: (() => void) | undefined;
   let restoreFocus: Element | null = null;
 
   const clampView = () => {
-    scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
+    scale = Math.min(MAX_SCALE, Math.max(minScale, scale));
     cx = Math.min(bx1, Math.max(bx0, cx));
     cy = Math.min(by1, Math.max(by0, cy));
   };
@@ -100,7 +128,8 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
     g.fillRect(0, 0, W, H);
 
     g.fillStyle = '#E9D6B4';
-    if (vx1 - vx0 <= BUILDINGS_SPAN && vy1 - vy0 <= BUILDINGS_SPAN) {
+    const close = vx1 - vx0 <= BUILDINGS_SPAN && vy1 - vy0 <= BUILDINGS_SPAN;
+    if (close) {
       d.want(vx0, vy0, vx1, vy1);
       for (const [, area] of d.areas()) {
         const bb = boxesOf(area);
@@ -122,8 +151,11 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
     g.lineJoin = 'round';
     const strokeRoads = (above: boolean) => {
       for (const pass of [0, 1]) {
-        for (const r of zone.roads) {
-          if (!r.rise === above) continue;
+        zone.roads.forEach((r, i) => {
+          if (!r.rise === above || (!close && r.w < MAIN_ROAD_W)) return;
+          // Out of view, with room for the widest road's casing.
+          const [x0, y0, x1, y1] = roadBoxes[i]!;
+          if (x1 < vx0 - 20 || x0 > vx1 + 20 || y1 < vy0 - 20 || y0 > vy1 + 20) return;
           g.strokeStyle = pass ? (r.w >= 10 ? '#3F3B37' : '#5D564F') : '#2A2622';
           g.lineWidth = Math.max(pass ? 1.5 * dpr : 2.5 * dpr, (r.w + (pass ? 0 : 2.4)) * k);
           g.beginPath();
@@ -133,7 +165,7 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
             else g.lineTo(X(x), Y(y));
           });
           g.stroke();
-        }
+        });
       }
     };
     strokeRoads(false);
@@ -170,7 +202,7 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
     const px = 13 * dpr;
     const shown = new Map<string, { x: number; y: number }[]>();
     for (const l of spots) {
-      if (l.x < vx0 || l.x > vx1 || l.y < vy0 || l.y > vy1) continue;
+      if ((!close && !l.main) || l.x < vx0 || l.x > vx1 || l.y < vy0 || l.y > vy1) continue;
       const sx = X(l.x);
       const sy = Y(l.y);
       const prev = shown.get(l.name) ?? [];
@@ -314,6 +346,7 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
       root.hidden = false;
       const r = canvas.getBoundingClientRect();
       scale = Math.min(r.width, r.height) / OPEN_SPAN;
+      minScale = Math.min(MIN_SCALE, 0.9 * Math.min(r.width / (bx1 - bx0), r.height / (by1 - by0)));
       resize();
       centre();
       root.querySelector<HTMLElement>('[data-map="close"]')?.focus({ preventScroll: true });

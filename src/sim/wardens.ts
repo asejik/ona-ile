@@ -67,7 +67,7 @@ export function phaseAt(t: number): Phase {
   return t % CYCLE_S < GO_S ? 'go' : 'stop';
 }
 
-/** Wardens stand at the first three proper roundabouts (ring radius under 19 m). */
+/** Wardens stand at the three proper roundabouts nearest the centre (ring radius under WARDEN_MAX_R). */
 /**
  * Wardens stand only at small roundabouts, under this radius in metres. It was 19 when the map was shrunk to
  * 65%; the map is true size now, and the same roundabouts measure up to about 29 m.
@@ -75,7 +75,9 @@ export function phaseAt(t: number): Phase {
 export const WARDEN_MAX_R = 30;
 
 export function createWardens(islands: { x: number; y: number; r: number }[]): Warden[] {
-  return islands
+  // Map C2b: the roundabouts nearest the story's centre (the origin), so the city has zone 1's wardens.
+  return [...islands]
+    .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
     .filter((r) => r.r < WARDEN_MAX_R)
     .slice(0, WARDEN_CAST.length)
     .map((r, i) => {

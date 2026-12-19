@@ -11,7 +11,12 @@ export interface LabelSpot {
   y: number;
   /** Road direction in world radians (0 = east, counter-clockwise). */
   a: number;
+  /** Map C2b: on a main road (tertiary and up), named on the full map at any zoom. */
+  main: boolean;
 }
+
+/** Map C2b: roads this wide or wider (tertiary and up) are main roads on the full map. */
+export const MAIN_ROAD_W = 8;
 
 export type MarkKind = 'you' | 'pax' | 'drop' | 'notebook' | 'place' | 'repair' | 'challenge';
 
@@ -42,6 +47,7 @@ export function labelSpots(zone: Zone, spacing: number): LabelSpot[] {
           x: x0 + (x1 - x0) * t,
           y: y0 + (y1 - y0) * t,
           a: Math.atan2(y1 - y0, x1 - x0),
+          main: r.w >= MAIN_ROAD_W,
         });
         next += spacing;
       }

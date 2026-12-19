@@ -33,39 +33,127 @@ export interface Npc {
   level: 0 | 1;
 }
 
-export function createTraffic(roads: RoadNetwork, nodes: Vec2[], rand: () => number, count: number): Npc[] {
+/**
+ * Map C2b: in a zone as big as the city, traffic is kept around the keke. The nodes traffic may start from (on
+ * the connected network, on roads 6 m wide or more) sit in a grid of cells, so one between `near` and `far`
+ * metres away is found quickly.
+ */
+export class TrafficRing {
+  private readonly cells = new Map<number, number[]>();
+
+  constructor(
+    private readonly nodes: Vec2[],
+    roads: RoadNetwork,
+    /** Vehicles come back no closer than this: beyond the fog, so none appears in sight. */
+    readonly near: number,
+    /** Vehicles further than this come back. */
+    readonly far: number,
+  ) {
+    for (const a of roads.mainNodes) {
+      if (!roads.adjacency[a]!.some((e) => e.ok) || roads.nodeWidth[a]! < 6) continue;
+      const [x, y] = nodes[a]!;
+      const k = ringKey(x, y);
+      const list = this.cells.get(k);
+      if (list) list.push(a);
+      else this.cells.set(k, [a]);
+    }
+  }
+
+  /** A node `min` to `far` metres from (x, y), or -1 if none was found. */
+  pick(x: number, y: number, rand: () => number, min = this.near): number {
+    for (let tries = 0; tries < 40; tries++) {
+      const a = rand() * Math.PI * 2;
+      const d = min + rand() * (this.far - min);
+      const list = this.cells.get(ringKey(x + Math.cos(a) * d, y + Math.sin(a) * d));
+      if (!list) continue;
+      const n = list[Math.floor(rand() * list.length)]!;
+      const [nx, ny] = this.nodes[n]!;
+      const dist = Math.hypot(nx - x, ny - y);
+      if (dist >= min && dist <= this.far) return n;
+    }
+    return -1;
+  }
+}
+
+const RING_CELL = 100;
+const ringKey = (x: number, y: number) =>
+  (Math.floor(x / RING_CELL) + 32768) * 65536 + (Math.floor(y / RING_CELL) + 32768);
+
+/** A vehicle standing on node `a`, setting off along one of its roads. */
+function spawnAt(roads: RoadNetwork, nodes: Vec2[], rand: () => number, a: number): Npc {
+  const e = roads.adjacency[a]!.find((x) => x.ok) ?? roads.adjacency[a]![0]!;
+  const kind: NpcKind = rand() < 0.5 ? 'keke' : 'car';
+  const [x, y] = nodes[a]!;
+  return {
+    kind,
+    colour: Math.floor(rand() * 7),
+    a,
+    b: e.to,
+    len: e.len,
+    w: e.w,
+    t: rand() * e.len,
+    v: 0,
+    vmax: kind === 'keke' ? 6.5 + rand() * 2 : 8 + rand() * 3,
+    r: kind === 'keke' ? 1.25 : 2.0,
+    x,
+    y,
+    h: 0,
+    stuck: 0,
+    ghost: 0,
+    level: e.lift,
+  };
+}
+
+/**
+ * `count` vehicles on the connected network: anywhere in the zone, or with `ring` (Map C2b) around (x, y),
+ * out to the ring's far edge.
+ */
+export function createTraffic(
+  roads: RoadNetwork,
+  nodes: Vec2[],
+  rand: () => number,
+  count: number,
+  ring?: { ring: TrafficRing; x: number; y: number },
+): Npc[] {
   const out: Npc[] = [];
   const main = roads.mainNodes;
   if (main.length === 0) return out;
   for (let i = 0; i < count; i++) {
     let a = main[0]!;
-    for (let tries = 0; tries < 200; tries++) {
-      a = main[Math.floor(rand() * main.length)]!;
-      if (roads.adjacency[a]!.some((e) => e.ok) && roads.nodeWidth[a]! >= 6) break;
-    }
-    const e = roads.adjacency[a]!.find((x) => x.ok) ?? roads.adjacency[a]![0]!;
-    const kind: NpcKind = rand() < 0.5 ? 'keke' : 'car';
-    const [x, y] = nodes[a]!;
-    out.push({
-      kind,
-      colour: Math.floor(rand() * 7),
-      a,
-      b: e.to,
-      len: e.len,
-      w: e.w,
-      t: rand() * e.len,
-      v: 0,
-      vmax: kind === 'keke' ? 6.5 + rand() * 2 : 8 + rand() * 3,
-      r: kind === 'keke' ? 1.25 : 2.0,
-      x,
-      y,
-      h: 0,
-      stuck: 0,
-      ghost: 0,
-      level: e.lift,
-    });
+    const near = ring ? ring.ring.pick(ring.x, ring.y, rand, 40) : -1;
+    if (near >= 0) a = near;
+    else
+      for (let tries = 0; tries < 200; tries++) {
+        a = main[Math.floor(rand() * main.length)]!;
+        if (roads.adjacency[a]!.some((e) => e.ok) && roads.nodeWidth[a]! >= 6) break;
+      }
+    out.push(spawnAt(roads, nodes, rand, a));
   }
   return out;
+}
+
+/** Map C2b: vehicles further away than the ring's far edge come back on a road within the ring. */
+export function keepTrafficNear(
+  npcs: Npc[],
+  ring: TrafficRing,
+  roads: RoadNetwork,
+  nodes: Vec2[],
+  player: { x: number; y: number },
+  rand: () => number,
+): void {
+  for (const n of npcs) {
+    if (Math.hypot(n.x - player.x, n.y - player.y) <= ring.far) continue;
+    const a = ring.pick(player.x, player.y, rand);
+    // The renderer made its mesh by kind and colour, so those stay; it is moved in place.
+    if (a >= 0)
+      Object.assign(n, {
+        ...spawnAt(roads, nodes, rand, a),
+        kind: n.kind,
+        colour: n.colour,
+        vmax: n.vmax,
+        r: n.r,
+      });
+  }
 }
 
 const angDiff = (from: number, to: number) => {

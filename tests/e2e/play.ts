@@ -5,11 +5,11 @@ import { expect, type Page } from '@playwright/test';
  *
  * The game starts at the Low graphics setting unless `graphics` says otherwise: CI draws the 3D game on
  * the CPU, and Low is much quicker. Tests of the performance budget pass 'auto', the real default. A
- * setting the test changes itself is kept across reloads.
+ * setting the test changes itself is kept across reloads. `path` is the address to load, e.g. '/?city'.
  */
 export async function startGame(
   page: Page,
-  { graphics = 'low' }: { graphics?: 'low' | 'auto' } = {},
+  { graphics = 'low', path = '/' }: { graphics?: 'low' | 'auto'; path?: string } = {},
 ): Promise<void> {
   if (graphics === 'low') {
     await page.addInitScript(() => {
@@ -17,8 +17,9 @@ export async function startGame(
       if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ graphics: 'low' }));
     });
   }
-  await page.goto('/');
-  await page.waitForFunction(() => window.__ona?.ready === true, undefined, { timeout: 60_000 });
+  await page.goto(path);
+  // Map C2b: the whole city (`/?city`) takes longer to set up than zone 1.
+  await page.waitForFunction(() => window.__ona?.ready === true, undefined, { timeout: 120_000 });
   await page.locator('#startBtn').click();
   // The first frame after Start can hold the page's main thread for seconds with software WebGL (CI).
   await expect.poll(() => page.evaluate(() => window.__ona.game!.started), { timeout: 30_000 }).toBe(true);
