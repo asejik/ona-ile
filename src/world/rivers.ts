@@ -151,15 +151,32 @@ export function findBridges(
     return q.p[0] === n || q.p[q.p.length - 1] === n ? others[0]! : null;
   };
   const bridges: Bridge[] = [];
+  // C2b: the rivers' segments in a grid of cells, numbered river by river, so a road segment checks only
+  // those in its cells, in the same order as checking every river (the city has 17,000 roads and 62 rivers).
+  const rsegs: [Pt, Pt][] = [];
+  const rcells = new Map<number, number[]>();
+  for (const river of rivers)
+    for (let m = 1; m < river.p.length; m++) {
+      const a = river.p[m - 1]!;
+      const b = river.p[m]!;
+      forCells(a, b, (key) => {
+        const list = rcells.get(key);
+        if (list) list.push(rsegs.length);
+        else rcells.set(key, [rsegs.length]);
+      });
+      rsegs.push([a, b]);
+    }
   roads.forEach((road, ri) => {
     const own = road.p.map(pt);
     const crossings: Pt[] = [];
-    for (let k = 1; k < own.length; k++)
-      for (const river of rivers)
-        for (let m = 1; m < river.p.length; m++) {
-          const q = cross(own[k - 1]!, own[k]!, river.p[m - 1]!, river.p[m]!);
-          if (q) crossings.push(q);
-        }
+    for (let k = 1; k < own.length; k++) {
+      const near = new Set<number>();
+      forCells(own[k - 1]!, own[k]!, (key) => rcells.get(key)?.forEach((i) => near.add(i)));
+      for (const i of [...near].sort((a, b) => a - b)) {
+        const q = cross(own[k - 1]!, own[k]!, rsegs[i]![0], rsegs[i]![1]);
+        if (q) crossings.push(q);
+      }
+    }
     if (!crossings.length) return;
     // The road with the stretches before and after it.
     const chain: Pt[] = [...own];
@@ -221,9 +238,11 @@ export function findBridges(
   });
   // A road joining on a deck leaves it at the deck's height too, until the cut under it runs out.
   const onBridges = new Set(bridges.flatMap((b) => b.chain));
+  const roadPts = roads.map((r) => r.p.map(pt));
+  const roadBoxes = roadPts.map(boxOf);
   for (const b of [...bridges]) {
     roads.forEach((road, ri) => {
-      if (onBridges.has(ri)) return;
+      if (onBridges.has(ri) || !overlaps(roadBoxes[ri]!, b.box)) return;
       road.p.forEach((n, k) => {
         const [x, y] = pt(n);
         if (!onDeck(b, x, y)) return;
@@ -261,9 +280,15 @@ export function findBridges(
   // Parapets along each deck's outer edges, where the ground has dropped away and no other road's surface
   // is there (the other half of a dual carriageway, or a road joining).
   for (const b of bridges) {
+    const reach = [b.box[0] - 60, b.box[1] - 60, b.box[2] + 60, b.box[3] + 60];
     const others = roads
-      .map((r, i) => ({ r, i, pts: r.p.map(pt) }))
-      .filter(({ i, pts }) => !b.chain.includes(i) && pts.some(([x, y]) => near(b.box, x, y, 60)));
+      .map((r, i) => ({ r, i, pts: roadPts[i]! }))
+      .filter(
+        ({ i, pts }) =>
+          !b.chain.includes(i) &&
+          overlaps(roadBoxes[i]!, reach) &&
+          pts.some(([x, y]) => near(b.box, x, y, 60)),
+      );
     for (const side of [1, -1]) {
       const off = side * (b.hw - DECK_MARGIN + PARAPET.out);
       let run: Pt[] = [];
@@ -283,6 +308,38 @@ export function findBridges(
   return bridges;
 }
 
+function boxOf(pts: readonly Pt[]): [number, number, number, number] {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const [x, y] of pts) {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  return [x0, y0, x1, y1];
+}
+
+const overlaps = (a: readonly number[], b: readonly number[]) =>
+  a[0]! <= b[2]! && b[0]! <= a[2]! && a[1]! <= b[3]! && b[1]! <= a[3]!;
+
+/** Calls `f` with the key of every grid cell the box of segment a-b touches. */
+function forCells(a: readonly number[], b: readonly number[], f: (key: number) => void): void {
+  for (
+    let cx = Math.floor(Math.min(a[0]!, b[0]!) / CELL);
+    cx <= Math.floor(Math.max(a[0]!, b[0]!) / CELL);
+    cx++
+  )
+    for (
+      let cy = Math.floor(Math.min(a[1]!, b[1]!) / CELL);
+      cy <= Math.floor(Math.max(a[1]!, b[1]!) / CELL);
+      cy++
+    )
+      f(cellKey(cx, cy));
+}
+
 function near(box: readonly number[], x: number, y: number, m: number): boolean {
   return x > box[0]! - m && x < box[2]! + m && y > box[1]! - m && y < box[3]! + m;
 }
@@ -297,7 +354,12 @@ function piers(pts: readonly Pt[], rivers: Zone['rivers'], at: Pt): { p: Pt; h: 
   const out: { p: Pt; h: number }[] = [];
   const bank = riverHalfWidth(rivers, at) + 1.5;
   const line = densify(pts, 0.5);
-  const dist = line.map(([x, y]) => Math.min(...rivers.map((r) => lineDist(x, y, r.p))));
+  // Only whether a point is nearer than `bank` matters, so rivers further than that from the deck are left out.
+  const box = boxOf(line);
+  const near = rivers.filter((r) =>
+    overlaps(boxOf(r.p), [box[0] - bank, box[1] - bank, box[2] + bank, box[3] + bank]),
+  );
+  const dist = line.map(([x, y]) => Math.min(...near.map((r) => lineDist(x, y, r.p))));
   for (let k = 1; k < line.length; k++) {
     if (dist[k - 1]! < bank === dist[k]! < bank) continue;
     const [ax, ay] = line[k - 1]!;
@@ -407,11 +469,34 @@ export function riverObstacles(
   kekeRadius: number,
 ): number[][] {
   const out: number[][] = [];
-  const roadLines = zone.roads.map((r) => {
-    const pts = r.p.map((n): Pt => [zone.nodes[n]![0], zone.nodes[n]![1]]);
-    const xs = pts.map((p) => p[0]);
-    const ys = pts.map((p) => p[1]);
-    return { w: r.w, pts, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
+  // C2b: the road segments in a grid of cells, each in every cell within `reach` of it (the widest road's
+  // and river's room), so a point on a river checks only the segments that could be near it.
+  let reach = 0;
+  for (const r of zone.roads) for (const river of zone.rivers) reach = Math.max(reach, r.w / 2 + river.w / 2);
+  reach += kekeRadius + 2.5;
+  const segs: number[] = [];
+  const cells = new Map<number, number[]>();
+  zone.roads.forEach((r, ri) => {
+    for (let k = 1; k < r.p.length; k++) {
+      const [ax, ay] = zone.nodes[r.p[k - 1]!]!;
+      const [bx, by] = zone.nodes[r.p[k]!]!;
+      const s = segs.length / 5;
+      segs.push(ax, ay, bx, by, ri);
+      for (
+        let cx = Math.floor((Math.min(ax, bx) - reach) / CELL);
+        cx <= Math.floor((Math.max(ax, bx) + reach) / CELL);
+        cx++
+      )
+        for (
+          let cy = Math.floor((Math.min(ay, by) - reach) / CELL);
+          cy <= Math.floor((Math.max(ay, by) + reach) / CELL);
+          cy++
+        ) {
+          const list = cells.get(cellKey(cx, cy));
+          if (list) list.push(s);
+          else cells.set(cellKey(cx, cy), [s]);
+        }
+    }
   });
   for (const river of zone.rivers) {
     const hw = river.w / 2;
@@ -422,10 +507,8 @@ export function riverObstacles(
       const mx = (ax + bx) / 2;
       const my = (ay + by) / 2;
       // Room for the keke on any road beside or over the water.
-      const byRoad = roadLines.some(
-        (r) =>
-          near(r.box, mx, my, r.w / 2 + hw + kekeRadius + 3) &&
-          lineDist(mx, my, r.pts) < r.w / 2 + hw + kekeRadius + 2.5,
+      const byRoad = (cells.get(cellKey(Math.floor(mx / CELL), Math.floor(my / CELL))) ?? []).some(
+        (s) => segDist(mx, my, segs, s * 5) < zone.roads[segs[s * 5 + 4]!]!.w / 2 + hw + kekeRadius + 2.5,
       );
       if (byRoad) continue;
       const l = Math.hypot(bx - ax, by - ay) || 1;

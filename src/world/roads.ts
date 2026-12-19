@@ -38,7 +38,6 @@ export interface RoadHit {
 
 const CELL = 20;
 const FAR = 99;
-const key = (gx: number, gy: number) => (gx + 4096) * 8192 + (gy + 4096);
 
 /** The road network: segments, adjacency, and a spatial grid for "how far from the road am I?". */
 export class RoadNetwork {
@@ -48,7 +47,16 @@ export class RoadNetwork {
   readonly nodeWidth: Float32Array;
   /** Nodes in the largest connected piece of the network (used for routing). */
   readonly mainNodes: number[];
-  private readonly grid = new Map<number, number[]>();
+  /**
+   * Map C2b: the grid as packed arrays over the network's extent (the city's 380,000 cells as separate lists
+   * took over 100 MB): cell k's segments are cellSegs[cellStart[k]] up to cellSegs[cellStart[k + 1]].
+   */
+  private readonly gx0: number;
+  private readonly gy0: number;
+  private readonly cols: number;
+  private readonly rows: number;
+  private readonly cellStart: Int32Array;
+  private readonly cellSegs: Int32Array;
 
   constructor(private readonly zone: Zone) {
     const nodes = zone.nodes;
@@ -72,30 +80,53 @@ export class RoadNetwork {
         this.segments.push({ a, b, ax, ay, bx, by, hw: road.w / 2, road: roadIndex, lift });
       }
     });
+    // Each segment goes in every cell its box (widened by half the road) touches; counted first, then filled.
+    const boxes = new Int32Array(this.segments.length * 4);
+    let gx0 = Infinity;
+    let gy0 = Infinity;
+    let gx1 = -Infinity;
+    let gy1 = -Infinity;
     this.segments.forEach((s, i) => {
-      const x0 = Math.floor((Math.min(s.ax, s.bx) - s.hw) / CELL);
-      const x1 = Math.floor((Math.max(s.ax, s.bx) + s.hw) / CELL);
-      const y0 = Math.floor((Math.min(s.ay, s.by) - s.hw) / CELL);
-      const y1 = Math.floor((Math.max(s.ay, s.by) + s.hw) / CELL);
-      for (let gx = x0; gx <= x1; gx++) {
-        for (let gy = y0; gy <= y1; gy++) {
-          const k = key(gx, gy);
-          let cell = this.grid.get(k);
-          if (!cell) this.grid.set(k, (cell = []));
-          cell.push(i);
-        }
-      }
+      boxes[i * 4] = Math.floor((Math.min(s.ax, s.bx) - s.hw) / CELL);
+      boxes[i * 4 + 1] = Math.floor((Math.max(s.ax, s.bx) + s.hw) / CELL);
+      boxes[i * 4 + 2] = Math.floor((Math.min(s.ay, s.by) - s.hw) / CELL);
+      boxes[i * 4 + 3] = Math.floor((Math.max(s.ay, s.by) + s.hw) / CELL);
+      gx0 = Math.min(gx0, boxes[i * 4]!);
+      gx1 = Math.max(gx1, boxes[i * 4 + 1]!);
+      gy0 = Math.min(gy0, boxes[i * 4 + 2]!);
+      gy1 = Math.max(gy1, boxes[i * 4 + 3]!);
     });
+    if (!this.segments.length) gx0 = gx1 = gy0 = gy1 = 0;
+    this.gx0 = gx0;
+    this.gy0 = gy0;
+    this.cols = gx1 - gx0 + 1;
+    this.rows = gy1 - gy0 + 1;
+    const start = new Int32Array(this.cols * this.rows + 1);
+    const each = (i: number, f: (cell: number) => void) => {
+      for (let gx = boxes[i * 4]!; gx <= boxes[i * 4 + 1]!; gx++)
+        for (let gy = boxes[i * 4 + 2]!; gy <= boxes[i * 4 + 3]!; gy++)
+          f((gy - gy0) * this.cols + (gx - gx0));
+    };
+    for (let i = 0; i < this.segments.length; i++) each(i, (cell) => start[cell + 1]!++);
+    for (let k = 0; k < this.cols * this.rows; k++) start[k + 1]! += start[k]!;
+    const fill = start.slice(0, -1);
+    const segs = new Int32Array(start[this.cols * this.rows]!);
+    for (let i = 0; i < this.segments.length; i++) each(i, (cell) => (segs[fill[cell]!++] = i));
+    this.cellStart = start;
+    this.cellSegs = segs;
     this.mainNodes = this.largestComponent();
   }
 
   /** Signed distance to the nearest road edge at (x, y); with `level` (R3b), only roads on that level. */
   nearest(x: number, y: number, level?: number): RoadHit {
-    const cell = this.grid.get(key(Math.floor(x / CELL), Math.floor(y / CELL)));
-    if (!cell) return { dist: FAR, seg: -1 };
+    const gx = Math.floor(x / CELL) - this.gx0;
+    const gy = Math.floor(y / CELL) - this.gy0;
+    if (!(gx >= 0 && gx < this.cols && gy >= 0 && gy < this.rows)) return { dist: FAR, seg: -1 };
+    const cell = gy * this.cols + gx;
     let best = FAR;
     let seg = -1;
-    for (const i of cell) {
+    for (let k = this.cellStart[cell]!; k < this.cellStart[cell + 1]!; k++) {
+      const i = this.cellSegs[k]!;
       const s = this.segments[i]!;
       if (level !== undefined && s.lift !== (level >= 1 ? 1 : 0)) continue;
       const ex = s.bx - s.ax;

@@ -38,6 +38,9 @@ export interface Flyover {
   box: [number, number, number, number];
 }
 
+const CELL = 50;
+const cellKey = (cx: number, cy: number) => (cx + 32768) * 65536 + (cy + 32768);
+
 export class Flyovers {
   readonly list: Flyover[];
   /** Parapets along the decks' outer edges, where the deck stands FLY_LOW or more above the ground. */
@@ -48,15 +51,42 @@ export class Flyovers {
   readonly ground: number[][] = [];
   /** What the keke can't drive through on the deck: the parapets. */
   readonly deck: number[][] = [];
+  /** Map C2b: per grid cell, the deck segments that reach it, as flat [flyover, segment] pairs. */
+  private readonly cells = new Map<number, number[]>();
 
   constructor(zone: Pick<Zone, 'roads' | 'nodes'>) {
     this.list = zone.roads.flatMap((r, road) => (r.rise ? [flyover(zone, road)] : []));
-    const ground = zone.roads.flatMap((r) =>
-      r.rise ? [] : [{ w: r.w, pts: r.p.map((k): Pt => [zone.nodes[k]![0], zone.nodes[k]![1]]) }],
-    );
+    // Each deck segment goes in the cells its box, widened to the deck's edge, touches: flyover by flyover,
+    // segment by segment, so riseAt meets them in the same order as walking every deck.
+    for (const [i, f] of this.list.entries()) {
+      const m = f.hw + 0.05;
+      for (let k = 1; k < f.pts.length; k++) {
+        const [ax, ay] = f.pts[k - 1]!;
+        const [bx, by] = f.pts[k]!;
+        for (
+          let cx = Math.floor((Math.min(ax, bx) - m) / CELL);
+          cx <= Math.floor((Math.max(ax, bx) + m) / CELL);
+          cx++
+        )
+          for (
+            let cy = Math.floor((Math.min(ay, by) - m) / CELL);
+            cy <= Math.floor((Math.max(ay, by) + m) / CELL);
+            cy++
+          ) {
+            const list = this.cells.get(cellKey(cx, cy));
+            if (list) list.push(i, k);
+            else this.cells.set(cellKey(cx, cy), [i, k]);
+          }
+      }
+    }
+    const ground = zone.roads.flatMap((r) => {
+      if (r.rise) return [];
+      const pts = r.p.map((k): Pt => [zone.nodes[k]![0], zone.nodes[k]![1]]);
+      return [{ w: r.w, pts, box: boxOf(pts) }];
+    });
     const onGroundRoad = (p: Pt, pad: number) =>
       ground.some(
-        (g) => near(boxOf(g.pts), p[0], p[1], g.w / 2 + pad) && lineDist(p[0], p[1], g.pts) < g.w / 2 + pad,
+        (g) => near(g.box, p[0], p[1], g.w / 2 + pad) && lineDist(p[0], p[1], g.pts) < g.w / 2 + pad,
       );
     for (const f of this.list) {
       const others = this.list.filter((o) => o !== f);
@@ -108,11 +138,16 @@ export class Flyovers {
   /** The deck's rise at (x, y): the highest of the decks over it, or -1 where there is none. */
   riseAt(x: number, y: number): number {
     let best = -1;
-    for (const f of this.list) {
-      if (!near(f.box, x, y, 0.05)) continue;
+    // Only segments within a deck's half-width of (x, y) can put it on that deck, and those are all in its
+    // cell, in order; so the nearest segment of each deck nearby is the same one a full walk finds.
+    const list = this.cells.get(cellKey(Math.floor(x / CELL), Math.floor(y / CELL)));
+    if (!list) return best;
+    for (let j = 0; j < list.length;) {
+      const f = this.list[list[j]!]!;
       let d = Infinity;
       let r = 0;
-      for (let k = 1; k < f.pts.length; k++) {
+      for (; j < list.length && this.list[list[j]!] === f; j += 2) {
+        const k = list[j + 1]!;
         const [ax, ay] = f.pts[k - 1]!;
         const [bx, by] = f.pts[k]!;
         const ex = bx - ax;

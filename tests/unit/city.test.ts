@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
+import { createWardens } from '../../src/sim/wardens';
+import { roundaboutIslands } from '../../src/world/props';
 import { RoadNetwork } from '../../src/world/roads';
 import { WRONG_WAY, routeTree } from '../../src/world/routing';
 import { buildSpots } from '../../src/world/spots';
@@ -37,6 +39,11 @@ describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
       }
     expect(city.spots).toEqual(zone1.spots);
     expect(city.notebook).toEqual(zone1.notebook);
+  });
+
+  it("has zone 1's wardens at zone 1's roundabouts", () => {
+    const at = (z: typeof city) => createWardens(roundaboutIslands(z)).map((w) => [w.name, w.x, w.y]);
+    expect(at(city)).toEqual(at(zone1));
   });
 
   it('covers the whole city box', () => {

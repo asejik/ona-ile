@@ -1,7 +1,7 @@
 /**
  * The rotating minimap (NAV-5), ported from prototype v0.1.
- * The map is drawn once into an offscreen canvas; each redraw just rotates and crops it, then writes the
- * names of nearby roads and the markers on top in screen space, so text stays upright.
+ * The map around the keke is drawn into an offscreen canvas, a tile at a time (Map C2b); each redraw just
+ * rotates and crops it, then writes the names of nearby roads and the markers on top in screen space, so text stays upright.
  * Redraws are capped at 20 a second (DESIGN.md P-3).
  */
 import type { Warden } from '../sim/wardens';
@@ -11,7 +11,7 @@ import { drawMark, drawRoadLabel, labelSpots, strokeRoute, type Box, type MapMar
 
 /** Metres shown from the centre to the edge. */
 const RANGE = 200;
-/** Pixels per metre in the offscreen map. */
+/** Pixels per metre in the offscreen map (a 250 m tile is 300 px). */
 const PPM = 1.2;
 const MIN_INTERVAL = 1 / 20;
 /** At most this many road names at once, so the small map stays readable. */
@@ -30,8 +30,8 @@ export function shortName(name: string): string {
 }
 
 export interface Minimap {
-  /** Map C1: a tile's buildings, painted in when its data arrives. */
-  addArea(area: ZoneArea): void;
+  /** Map C1: a tile's data (its buildings) arrived; its picture and its neighbours' are drawn again. */
+  tileLoaded(col: number, row: number): void;
   /**
    * Marks: waiting passengers, the drop-off and notebook places; off-map ones stick to the rim. `route` (R5):
    * the way by road from the keke, drawn under the marks.
@@ -45,90 +45,128 @@ export interface Minimap {
   ): void;
 }
 
+/** Map C2b: what the minimap needs of the tiles, so it draws only the ones around the keke. */
+export interface MinimapTiles {
+  /** Tile size in metres. */
+  size: number;
+  /** The roads with a piece in tile `key` ("col,row"). */
+  roads(key: string): readonly number[];
+  /** A tile's data, if it has loaded. */
+  area(col: number, row: number): ZoneArea | undefined;
+}
+
 export function createMinimap(
   canvas: HTMLCanvasElement,
   north: HTMLElement,
   zone: Zone,
   islands: Island[],
+  tiles: MinimapTiles,
 ): Minimap {
   const ctx = canvas.getContext('2d')!;
-  const [bx0, by0, bx1, by1] = zone.bounds;
-  const X0 = bx0 - 60;
-  const Y1 = by1 + 60;
-  const map = document.createElement('canvas');
-  map.width = Math.ceil((bx1 - bx0 + 120) * PPM);
-  map.height = Math.ceil((by1 - by0 + 120) * PPM);
-  const g = map.getContext('2d')!;
-  const X = (x: number) => (x - X0) * PPM;
-  const Y = (y: number) => (Y1 - y) * PPM;
-  /** Roads and roundabout islands, drawn over the buildings. */
-  /** R3b: flyovers go over the roads and islands below them. */
-  const below = zone.roads.filter((r) => !r.rise);
-  const above = zone.roads.filter((r) => r.rise);
-  const strokeRoads = (list: typeof zone.roads) => {
-    for (const pass of [0, 1]) {
-      for (const r of list) {
-        g.strokeStyle = pass ? (r.w >= 10 ? '#3F3B37' : '#5D564F') : '#2A2622';
-        g.lineWidth = (r.w + (pass ? 0 : 2.4)) * PPM;
-        g.beginPath();
-        r.p.forEach((i, k) => {
-          const [x, y] = zone.nodes[i]!;
-          if (k === 0) g.moveTo(X(x), Y(y));
-          else g.lineTo(X(x), Y(y));
-        });
-        g.stroke();
+  // Map C2b: one picture per tile (a whole-city picture would be 24,000 px across), drawn when first needed,
+  // and the 3x3 around the keke's tile put together into `view`. The keke is always at least a tile from the
+  // view's edge, further than the minimap's RANGE.
+  const size = tiles.size;
+  const px = Math.round(size * PPM);
+  const pics = new Map<string, HTMLCanvasElement>();
+  const view = document.createElement('canvas');
+  view.width = view.height = px * 3;
+  const vg = view.getContext('2d')!;
+  /** The tile at the view's centre, and whether it must be put together again. */
+  let vc = NaN;
+  let vr = NaN;
+  let stale = true;
+
+  const drawTile = (c: number, r: number): HTMLCanvasElement => {
+    const pic = document.createElement('canvas');
+    pic.width = pic.height = px;
+    const g = pic.getContext('2d')!;
+    const x0 = c * size;
+    const y1 = (r + 1) * size;
+    const X = (x: number) => (x - x0) * PPM;
+    const Y = (y: number) => (y1 - y) * PPM;
+    g.fillStyle = '#C79466';
+    g.fillRect(0, 0, px, px);
+    // Buildings, then roads over them. Neighbouring tiles' buildings and roads reach over the edge too.
+    g.fillStyle = '#E9D6B4';
+    const ids = new Set<number>();
+    for (let dc = -1; dc <= 1; dc++)
+      for (let dr = -1; dr <= 1; dr++) {
+        for (const i of tiles.roads(`${c + dc},${r + dr}`)) ids.add(i);
+        for (const b of tiles.area(c + dc, r + dr)?.buildings ?? []) {
+          g.beginPath();
+          for (let i = 1; i < b.length; i += 2) {
+            if (i === 1) g.moveTo(X(b[i]!), Y(b[i + 1]!));
+            else g.lineTo(X(b[i]!), Y(b[i + 1]!));
+          }
+          g.closePath();
+          g.fill();
+        }
       }
-    }
-  };
-  const drawRoads = () => {
+    const list = [...ids].sort((a, b) => a - b).map((i) => zone.roads[i]!);
     g.lineCap = 'round';
     g.lineJoin = 'round';
-    strokeRoads(below);
+    /** R3b: flyovers go over the roads and islands below them. */
+    const strokeRoads = (above: boolean) => {
+      for (const pass of [0, 1]) {
+        for (const rd of list) {
+          if (!rd.rise === above) continue;
+          g.strokeStyle = pass ? (rd.w >= 10 ? '#3F3B37' : '#5D564F') : '#2A2622';
+          g.lineWidth = (rd.w + (pass ? 0 : 2.4)) * PPM;
+          g.beginPath();
+          rd.p.forEach((i, k) => {
+            const [x, y] = zone.nodes[i]!;
+            if (k === 0) g.moveTo(X(x), Y(y));
+            else g.lineTo(X(x), Y(y));
+          });
+          g.stroke();
+        }
+      }
+    };
+    strokeRoads(false);
     g.fillStyle = '#6F8F3A';
-    for (const r of islands) {
+    for (const isl of islands) {
+      if (Math.abs(isl.x - (x0 + size / 2)) > size || Math.abs(isl.y - (y1 - size / 2)) > size) continue;
       g.beginPath();
-      for (let k = 0; k < r.poly.length; k += 2) g.lineTo(X(r.poly[k]!), Y(r.poly[k + 1]!));
+      for (let k = 0; k < isl.poly.length; k += 2) g.lineTo(X(isl.poly[k]!), Y(isl.poly[k + 1]!));
       g.closePath();
       g.fill();
     }
-    strokeRoads(above);
+    strokeRoads(true);
+    return pic;
   };
-  g.fillStyle = '#C79466';
-  g.fillRect(0, 0, map.width, map.height);
-  drawRoads();
+
+  const compose = (c: number, r: number) => {
+    // Tiles more than a ring beyond the view are dropped, so memory stays the same anywhere in the city.
+    for (const k of pics.keys()) {
+      const [kc, kr] = k.split(',').map(Number) as [number, number];
+      if (Math.abs(kc - c) > 2 || Math.abs(kr - r) > 2) pics.delete(k);
+    }
+    for (let dc = -1; dc <= 1; dc++)
+      for (let dr = -1; dr <= 1; dr++) {
+        const k = `${c + dc},${r + dr}`;
+        let pic = pics.get(k);
+        if (!pic) {
+          pic = drawTile(c + dc, r + dr);
+          pics.set(k, pic);
+        }
+        vg.drawImage(pic, (dc + 1) * px, (1 - dr) * px);
+      }
+    vc = c;
+    vr = r;
+    stale = false;
+  };
 
   const spots = labelSpots(zone, 90);
   let since = Infinity;
   return {
-    addArea(area) {
-      if (!area.buildings.length) return;
-      // Buildings go under the roads: paint them, then the roads again over the same patch only.
-      let x0 = Infinity;
-      let y0 = Infinity;
-      let x1 = -Infinity;
-      let y1 = -Infinity;
-      g.fillStyle = '#E9D6B4';
-      for (const b of area.buildings) {
-        g.beginPath();
-        for (let i = 1; i < b.length; i += 2) {
-          const x = X(b[i]!);
-          const y = Y(b[i + 1]!);
-          x0 = Math.min(x0, x);
-          x1 = Math.max(x1, x);
-          y0 = Math.min(y0, y);
-          y1 = Math.max(y1, y);
-          if (i === 1) g.moveTo(x, y);
-          else g.lineTo(x, y);
+    tileLoaded(col, row) {
+      for (let dc = -1; dc <= 1; dc++)
+        for (let dr = -1; dr <= 1; dr++) {
+          const k = `${col + dc},${row + dr}`;
+          if (!pics.delete(k)) continue;
+          if (Math.abs(col + dc - vc) <= 1 && Math.abs(row + dr - vr) <= 1) stale = true;
         }
-        g.closePath();
-        g.fill();
-      }
-      g.save();
-      g.beginPath();
-      g.rect(x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2);
-      g.clip();
-      drawRoads();
-      g.restore();
     },
     draw(p, wardens, dt, marks = [], route = []) {
       since += dt;
@@ -148,7 +186,11 @@ export function createMinimap(
       ctx.scale(s, s);
       // Heading up: rotate the world so the keke always points to the top.
       ctx.rotate(p.h - Math.PI / 2);
-      ctx.drawImage(map, -(p.x - X0), -(Y1 - p.y), map.width / PPM, map.height / PPM);
+      const ts = tiles.size;
+      const c = Math.floor(p.x / ts);
+      const r = Math.floor(p.y / ts);
+      if (stale || c !== vc || r !== vr) compose(c, r);
+      ctx.drawImage(view, -(p.x - (c - 1) * ts), -((r + 2) * ts - p.y), ts * 3, ts * 3);
       // R5: the route, its widths turned from CSS pixels into metres at this scale.
       const cssPx = W / (canvas.getBoundingClientRect().width || W) / s;
       strokeRoute(

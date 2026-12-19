@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { createTraffic, pushOutOfTraffic, stepTraffic, type Npc } from '../../src/sim/traffic';
+import {
+  createTraffic,
+  keepTrafficNear,
+  pushOutOfTraffic,
+  stepTraffic,
+  TrafficRing,
+  type Npc,
+} from '../../src/sim/traffic';
 import {
   CYCLE_S,
   WARDEN_MAX_R,
@@ -23,7 +30,7 @@ describe('wardens (CORE-2)', () => {
     expect(phaseAt(CYCLE_S)).toBe('go');
   });
 
-  it('stands at the first three small roundabouts of the real zone, with names', () => {
+  it('stands at the three small roundabouts of the real zone nearest the centre, with names', () => {
     const wardens = createWardens(roundaboutIslands(realZone()));
     expect(wardens.map((w) => w.name)).toEqual(['Officer Biodun', 'Officer Kemi', 'Officer Musa']);
     expect(wardens.every((w) => w.r < WARDEN_MAX_R)).toBe(true);
@@ -207,5 +214,43 @@ describe('kiosks and trees', () => {
     const trees = placeTrees(zone, roads, () => false, seededRandom(6), 200);
     expect(trees).toHaveLength(200);
     for (const t of trees) expect(roads.nearest(t.x, t.y).dist).toBeGreaterThanOrEqual(2.8);
+  });
+});
+
+describe('traffic kept near the keke (Map C2b)', () => {
+  const zone = realZone();
+  const roads = new RoadNetwork(zone);
+  const ring = new TrafficRing(zone.nodes, roads, 300, 500);
+  const far = (npcs: Npc[], x: number, y: number) =>
+    Math.max(...npcs.map((n) => Math.hypot(n.x - x, n.y - y)));
+
+  it('starts around the keke, on the connected network', () => {
+    const npcs = createTraffic(roads, zone.nodes, seededRandom(1), 16, { ring, x: 0, y: 0 });
+    expect(npcs).toHaveLength(16);
+    expect(far(npcs, 0, 0)).toBeLessThanOrEqual(500);
+    const main = new Set(roads.mainNodes);
+    for (const n of npcs) expect(main.has(n.a)).toBe(true);
+  });
+
+  it('brings vehicles left behind back between the near and far edges, keeping their look', () => {
+    const rand = seededRandom(2);
+    const npcs = createTraffic(roads, zone.nodes, rand, 16, { ring, x: 0, y: 0 });
+    const looks = npcs.map((n) => [n.kind, n.colour]);
+    // The keke has moved 1.2 km east: everything is now out of reach and comes back around it.
+    const keke = { x: 1200, y: 0 };
+    keepTrafficNear(npcs, ring, roads, zone.nodes, keke, rand);
+    for (const n of npcs) {
+      const d = Math.hypot(n.x - keke.x, n.y - keke.y);
+      expect(d).toBeGreaterThanOrEqual(300);
+      expect(d).toBeLessThanOrEqual(500);
+    }
+    expect(npcs.map((n) => [n.kind, n.colour])).toEqual(looks);
+  });
+
+  it('leaves vehicles alone while they are in reach', () => {
+    const npcs = createTraffic(roads, zone.nodes, seededRandom(3), 16, { ring, x: 0, y: 0 });
+    const before = JSON.stringify(npcs);
+    keepTrafficNear(npcs, ring, roads, zone.nodes, { x: 0, y: 0 }, seededRandom(4));
+    expect(JSON.stringify(npcs)).toBe(before);
   });
 });
