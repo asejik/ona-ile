@@ -34,17 +34,40 @@ export function placeAtKerb(
   zone: Zone,
   roads: RoadNetwork,
   node: number,
+  /** For a pickup stop: failing the first piece of each road, look on along the road through points where
+   * nothing joins it (R3b cut the road beside the flyover into pieces of about 7 m). */
+  walkOn = false,
 ): Omit<Spot, 'name' | 'node'> | null {
   const [nx, ny] = zone.nodes[node]!;
+  for (const walk of walkOn ? [false, true] : [false]) {
+    const found = kerbAlong(zone, roads, node, nx, ny, walk);
+    if (found) return found;
+  }
+  return null;
+}
+
+function kerbAlong(
+  zone: Zone,
+  roads: RoadNetwork,
+  node: number,
+  nx: number,
+  ny: number,
+  walk: boolean,
+): Omit<Spot, 'name' | 'node'> | null {
   for (const along of [10, 16, 22, 6, 28]) {
     for (const e of roads.adjacency[node]!) {
       const [tx, ty] = zone.nodes[e.to]!;
       const len = Math.hypot(tx - nx, ty - ny) || 1;
-      if (along > len - 2) continue;
-      const ux = (tx - nx) / len;
-      const uy = (ty - ny) / len;
-      const bx = nx + ux * along;
-      const by = ny + uy * along;
+      let ux = (tx - nx) / len;
+      let uy = (ty - ny) / len;
+      let bx = nx + ux * along;
+      let by = ny + uy * along;
+      if (walk) {
+        if (along <= len - 2) continue; // the first pass tried it
+        const p = pointAlong(zone, roads, node, e.to, along);
+        if (!p) continue;
+        [bx, by, ux, uy] = p;
+      } else if (along > len - 2) continue;
       const hw = e.w / 2;
       for (const side of [1, -1]) {
         // side 1 is the right-hand side of the direction of travel (traffic keeps right).
@@ -65,6 +88,41 @@ export function placeAtKerb(
         }
       }
     }
+  }
+  return null;
+}
+
+/**
+ * The point `along` metres from `node` on the road leaving it towards `next`, carrying on through points where
+ * no other road joins, and the road's direction there: [x, y, ux, uy]. Null if a junction or the road's end comes
+ * within 2 m past it.
+ */
+function pointAlong(
+  zone: Zone,
+  roads: RoadNetwork,
+  node: number,
+  next: number,
+  along: number,
+): [number, number, number, number] | null {
+  let prev = node;
+  let at = next;
+  let done = 0;
+  let found: [number, number, number, number] | null = null;
+  for (let steps = 0; steps < 64; steps++) {
+    const [ax, ay] = zone.nodes[prev]!;
+    const [bx, by] = zone.nodes[at]!;
+    const seg = Math.hypot(bx - ax, by - ay);
+    if (!found && seg > 0 && done + seg >= along) {
+      const t = (along - done) / seg;
+      found = [ax + (bx - ax) * t, ay + (by - ay) * t, (bx - ax) / seg, (by - ay) / seg];
+    }
+    done += seg;
+    if (found && done >= along + 2) return found;
+    const ahead = new Set(roads.adjacency[at]!.map((e) => e.to));
+    ahead.delete(prev);
+    if (ahead.size !== 1) return null;
+    prev = at;
+    at = ahead.values().next().value!;
   }
   return null;
 }
@@ -117,7 +175,7 @@ export function buildSpots(zone: Zone, roads: RoadNetwork): Spot[] {
       }
     }
     if (node < 0 || best > 90 || used.has(node)) continue;
-    const placed = placeAtKerb(zone, roads, node);
+    const placed = placeAtKerb(zone, roads, node, true);
     if (!placed) continue;
     used.add(node);
     out.push({ name: s.name, node, ...placed });
