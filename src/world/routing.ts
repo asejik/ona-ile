@@ -7,17 +7,29 @@ import type { Vec2 } from './zone';
 
 export interface RouteTree {
   dest: number;
-  /** Road distance from each node to the destination (Infinity if unreachable). */
+  /** Road distance from each node to the destination along the route (Infinity if unreachable). */
   dist: Float64Array;
+  /** What the route from each node costs: its distance, plus WRONG_WAY for each wrong-way stretch (R5). */
+  cost: Float64Array;
   /** Next node towards the destination, or -1. */
   next: Int32Array;
 }
 
-export function routeTree(roads: RoadNetwork, dest: number): RouteTree {
+/**
+ * R5: routes keep to one-way roads. The zone's edge cuts some one-way roads off, though, leaving places no
+ * legal route reaches or leaves; there a route may take a road the wrong way, at this many metres' cost per
+ * stretch, so it does that only where no legal way exists.
+ */
+export const WRONG_WAY = 5000;
+
+/** With `oneWay` false the tree ignores one-way rules (R5: to see how far they add to a route). */
+export function routeTree(roads: RoadNetwork, dest: number, oneWay = true): RouteTree {
   const n = roads.adjacency.length;
   const dist = new Float64Array(n).fill(Infinity);
+  const cost = new Float64Array(n).fill(Infinity);
   const next = new Int32Array(n).fill(-1);
   dist[dest] = 0;
+  cost[dest] = 0;
   // Binary heap of [node, distance].
   const hn: number[] = [dest];
   const hd: number[] = [0];
@@ -58,18 +70,21 @@ export function routeTree(roads: RoadNetwork, dest: number): RouteTree {
     return top;
   };
   while (hn.length) {
-    const [node, d] = pop();
-    if (d > dist[node]!) continue;
+    const [node, c] = pop();
+    if (c > cost[node]!) continue;
     for (const e of roads.adjacency[node]!) {
-      const nd = d + e.len;
-      if (nd < dist[e.to]!) {
-        dist[e.to] = nd;
+      // R5: the tree grows back from the destination, so it takes each edge the way a keke drives it, from
+      // e.to to this node; against a one-way rule that costs WRONG_WAY more.
+      const nc = c + e.len + (oneWay && !e.okBack ? WRONG_WAY : 0);
+      if (nc < cost[e.to]!) {
+        cost[e.to] = nc;
+        dist[e.to] = dist[node]! + e.len;
         next[e.to] = node;
-        push(e.to, nd);
+        push(e.to, nc);
       }
     }
   }
-  return { dest, dist, next };
+  return { dest, dist, cost, next };
 }
 
 export interface Route {
@@ -95,9 +110,12 @@ export function routeFrom(
   const hit = roads.nearest(x, y, level);
   if (hit.seg >= 0 && hit.dist < 6) {
     const s = roads.segments[hit.seg]!;
-    const da = Math.hypot(x - s.ax, y - s.ay) + tree.dist[s.a]!;
-    const db = Math.hypot(x - s.bx, y - s.by) + tree.dist[s.b]!;
-    start = da < db ? s.a : s.b;
+    // R5: on a one-way road, heading for the end behind costs a wrong-way stretch.
+    const fwd = roads.adjacency[s.a]!.some((e) => e.to === s.b && e.ok);
+    const back = roads.adjacency[s.b]!.some((e) => e.to === s.a && e.ok);
+    const ca = Math.hypot(x - s.ax, y - s.ay) + tree.cost[s.a]! + (back ? 0 : WRONG_WAY);
+    const cb = Math.hypot(x - s.bx, y - s.by) + tree.cost[s.b]! + (fwd ? 0 : WRONG_WAY);
+    start = ca < cb ? s.a : s.b;
   }
   if (start < 0 || !Number.isFinite(tree.dist[start]!)) {
     let best = Infinity;

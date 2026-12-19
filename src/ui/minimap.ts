@@ -6,8 +6,8 @@
  */
 import type { Warden } from '../sim/wardens';
 import type { Island } from '../world/props';
-import type { Zone, ZoneArea } from '../world/zone';
-import { drawMark, drawRoadLabel, labelSpots, type Box, type MapMark } from './mapdraw';
+import type { Vec2, Zone, ZoneArea } from '../world/zone';
+import { drawMark, drawRoadLabel, labelSpots, strokeRoute, type Box, type MapMark } from './mapdraw';
 
 /** Metres shown from the centre to the edge. */
 const RANGE = 200;
@@ -18,6 +18,8 @@ const MIN_INTERVAL = 1 / 20;
 const MAX_LABELS = 3;
 /** Label size in CSS pixels. */
 const LABEL_CSS_PX = 8.5;
+/** R5: the route line's width in CSS pixels, inside its ink casing. */
+const ROUTE_CSS_PX = 4;
 
 /** The small map shortens suffixes so names fit: "Sulu Gambari Rd". */
 export function shortName(name: string): string {
@@ -30,8 +32,17 @@ export function shortName(name: string): string {
 export interface Minimap {
   /** Map C1: a tile's buildings, painted in when its data arrives. */
   addArea(area: ZoneArea): void;
-  /** Marks: waiting passengers, the drop-off and notebook places; off-map ones stick to the rim. */
-  draw(player: { x: number; y: number; h: number }, wardens: Warden[], dt: number, marks?: MapMark[]): void;
+  /**
+   * Marks: waiting passengers, the drop-off and notebook places; off-map ones stick to the rim. `route` (R5):
+   * the way by road from the keke, drawn under the marks.
+   */
+  draw(
+    player: { x: number; y: number; h: number },
+    wardens: Warden[],
+    dt: number,
+    marks?: MapMark[],
+    route?: readonly Vec2[],
+  ): void;
 }
 
 export function createMinimap(
@@ -119,7 +130,7 @@ export function createMinimap(
       drawRoads();
       g.restore();
     },
-    draw(p, wardens, dt, marks = []) {
+    draw(p, wardens, dt, marks = [], route = []) {
       since += dt;
       if (since < MIN_INTERVAL) return;
       since = 0;
@@ -138,6 +149,14 @@ export function createMinimap(
       // Heading up: rotate the world so the keke always points to the top.
       ctx.rotate(p.h - Math.PI / 2);
       ctx.drawImage(map, -(p.x - X0), -(Y1 - p.y), map.width / PPM, map.height / PPM);
+      // R5: the route, its widths turned from CSS pixels into metres at this scale.
+      const cssPx = W / (canvas.getBoundingClientRect().width || W) / s;
+      strokeRoute(
+        ctx,
+        route.map(([x, y]) => [x - p.x, -(y - p.y)] as const),
+        ROUTE_CSS_PX * cssPx,
+        2 * cssPx,
+      );
       for (const w of wardens) {
         const lx = w.x - p.x;
         const ly = -(w.y - p.y);

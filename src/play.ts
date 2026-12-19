@@ -73,7 +73,7 @@ import type { DialogButton, Dialogs } from './ui/dialog';
 import type { TrackerState } from './ui/tracker';
 import type { ChallengePlace } from './world/challenges';
 import type { RoadNetwork } from './world/roads';
-import { routeFrom, type Route } from './world/routing';
+import { routeFrom, routeTree, type Route, type RouteTree } from './world/routing';
 import { atSpot as atStop, type Spot } from './world/spots';
 import type { Zone } from './world/zone';
 
@@ -92,6 +92,11 @@ export interface RideLoop {
   readonly held: boolean;
   /** The timed challenge being driven, or null. */
   readonly run: { id: string; t: number; countdown: number } | null;
+  /**
+   * R5: the way by road, from the keke, to the drop-off, the challenge finish, or (with no one aboard) the
+   * nearest waiting passenger. Null when there is nowhere to go. Drawn on the minimap and the full map.
+   */
+  readonly route: Route | null;
   begin(fresh: boolean): void;
   update(dt: number, player: { x: number; y: number; h: number; v: number }, onRoad: boolean): void;
   /** A collision at `impact` m/s: the passenger's comfort and the keke's damage (DMG-1). */
@@ -138,6 +143,16 @@ export function createRideLoop(d: RideDeps): RideLoop {
   let offers: Offer[] = [];
   let route: Route | null = null;
   let routeTimer = 0;
+  /** R5: route trees to the pickup stops, built the first time a passenger waits there. */
+  const stopTrees = new Map<number, RouteTree>();
+  const stopTree = (spot: number) => {
+    let t = stopTrees.get(spot);
+    if (!t) {
+      t = routeTree(d.roads, d.spots[spot]!.node);
+      stopTrees.set(spot, t);
+    }
+    return t;
+  };
   let photoTarget: number | null = null;
   /** The timed challenge being driven (TIME-1). */
   let run: (Run & { place: ChallengePlace }) | null = null;
@@ -529,6 +544,9 @@ export function createRideLoop(d: RideDeps): RideLoop {
     get run() {
       return run && { id: run.id, t: run.t, countdown: run.countdown };
     },
+    get route() {
+      return route;
+    },
     begin(fresh) {
       if (fresh) {
         state = newGame(pages);
@@ -591,6 +609,16 @@ export function createRideLoop(d: RideDeps): RideLoop {
       } else {
         // CORE-4: keep passengers waiting, one of them close by. A new one appears straight after a drop-off.
         if (refillOffers(offers, d.spots, player, state, [], d.rand).length) syncWaiting();
+        // R5: the maps show the way to the nearest waiting passenger by road (no arrow on the road for this).
+        routeTimer -= dt;
+        if (routeTimer <= 0) {
+          route = null;
+          for (const o of offers) {
+            const r = routeFrom(stopTree(o.spot), d.roads, d.zone.nodes, player.x, player.y, d.level?.());
+            if (Number.isFinite(r.len) && (!route || r.len < route.len)) route = r;
+          }
+          routeTimer = 0.25;
+        }
         for (const o of offers) {
           const s = d.spots[o.spot]!;
           const dist = Math.hypot(player.x - s.stopX, player.y - s.stopY);

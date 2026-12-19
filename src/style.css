@@ -1197,6 +1197,14 @@ input.code:focus-visible {
   background: var(--route);
 }
 
+/* R5: the route line, green in its ink casing. */
+.lg.way {
+  height: 8px;
+  margin: 3px 0;
+  border-radius: 4px;
+  background: var(--route);
+}
+
 .lg.book {
   border-radius: 2px;
   background: var(--paper);

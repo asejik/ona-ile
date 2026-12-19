@@ -21,6 +21,8 @@ export interface Edge {
   len: number;
   /** False when this direction breaks a one-way rule. */
   ok: boolean;
+  /** R5: false when the other way along this edge (from `to` back to this node) breaks a one-way rule. */
+  okBack: boolean;
   /** Width of the road this edge belongs to, in metres. */
   w: number;
   /** R3b: 1 when the edge is on a flyover's deck (see Segment.lift). */
@@ -63,8 +65,8 @@ export class RoadNetwork {
         const len = Math.hypot(bx - ax, by - ay);
         if (len < 0.05) continue;
         const lift = road.rise && Math.max(road.rise[i]!, road.rise[i + 1]!) >= FLY_LOW ? 1 : 0;
-        this.adjacency[a]!.push({ to: b, len, ok: true, w: road.w, lift });
-        this.adjacency[b]!.push({ to: a, len, ok: !oneWay, w: road.w, lift });
+        this.adjacency[a]!.push({ to: b, len, ok: true, okBack: !oneWay, w: road.w, lift });
+        this.adjacency[b]!.push({ to: a, len, ok: !oneWay, okBack: true, w: road.w, lift });
         this.nodeWidth[a] = Math.max(this.nodeWidth[a]!, road.w);
         this.nodeWidth[b] = Math.max(this.nodeWidth[b]!, road.w);
         this.segments.push({ a, b, ax, ay, bx, by, hw: road.w / 2, road: roadIndex, lift });

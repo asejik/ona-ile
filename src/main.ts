@@ -98,6 +98,8 @@ interface DebugHandle {
     setDamage(n: number): void;
     readonly trip: { pax: string; to: string; toX: number; toY: number } | null;
     readonly offers: { pax: string; stopX: number; stopY: number; kerbX: number; kerbY: number }[];
+    /** R5: the route the maps draw, or null. */
+    readonly route: { len: number; pts: [number, number][] } | null;
     readonly started: boolean;
     readonly paused: boolean;
     teleport(x: number, y: number, h?: number): void;
@@ -406,6 +408,7 @@ async function boot(): Promise<void> {
       ...zone.spots.map((s): MapMark => ({ kind: 'place', x: s.x, y: s.y, label: s.name })),
       ...liveMarks(),
     ],
+    route: () => ride.route?.pts ?? null,
   });
   fullMapRef = fullMap;
   // The tiles around the start are built now, behind the title screen.
@@ -654,7 +657,7 @@ async function boot(): Promise<void> {
     sound.engine(still ? 0 : Math.abs(player.v), still ? 0 : input.gas - input.brake);
     markers.update(player, time, level.level);
     scene.render(player, dt, level.level);
-    minimap.draw(player, wardens, dt, liveMarks());
+    minimap.draw(player, wardens, dt, liveMarks(), ride.route?.pts);
     hudTimer -= realDt;
     if (hudTimer <= 0) {
       hudTimer = 0.2;
@@ -758,6 +761,10 @@ async function boot(): Promise<void> {
           const s = spots[o.spot]!;
           return { pax: o.pax.name, stopX: s.stopX, stopY: s.stopY, kerbX: s.kerbX, kerbY: s.kerbY };
         });
+      },
+      get route() {
+        const r = ride.route;
+        return r && { len: r.len, pts: r.pts.map(([x, y]): [number, number] => [x, y]) };
       },
       get started() {
         return started;

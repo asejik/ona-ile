@@ -51,6 +51,31 @@ export function labelSpots(zone: Zone, spacing: number): LabelSpot[] {
   return out;
 }
 
+/**
+ * R5: the route, a `--route` line with its 2 px `--ink` casing (DESIGN). `pts` are in the canvas's current
+ * units, as are `width` (the green line) and `casing` (the ink each side of it).
+ */
+export function strokeRoute(
+  g: CanvasRenderingContext2D,
+  pts: readonly (readonly [number, number])[],
+  width: number,
+  casing: number,
+): void {
+  if (pts.length < 2) return;
+  g.save();
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.beginPath();
+  pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+  g.strokeStyle = token('--ink', '#1C1812');
+  g.lineWidth = width + casing * 2;
+  g.stroke();
+  g.strokeStyle = token('--route', '#36D07A');
+  g.lineWidth = width;
+  g.stroke();
+  g.restore();
+}
+
 /** Turns a screen angle so text never reads upside down. */
 export function readableAngle(a: number): number {
   let r = Math.atan2(Math.sin(a), Math.cos(a));
