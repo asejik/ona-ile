@@ -97,6 +97,14 @@ describe('hills (M4c)', () => {
     expect(v.v).toBeGreaterThan(7.5);
   });
 
+  it('climbs even the steepest street (35.7%): the pull stops growing past 25%', () => {
+    const steepest = drive({ gas: 1 }, 20, slope(0.357));
+    expect(steepest.v * 3.6).toBeGreaterThan(15);
+    expect(steepest.v).toBeCloseTo(drive({ gas: 1 }, 20, slope(KEKE.slopeMax)).v, 5);
+    // Below the cap, a steeper slope still slows it more.
+    expect(drive({ gas: 1 }, 20, slope(0.2)).v).toBeGreaterThan(steepest.v + 1);
+  });
+
   it('holds still on a slope with no throttle', () => {
     const v = drive({}, 5, slope(STEEP));
     expect(v.v).toBe(0);

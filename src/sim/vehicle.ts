@@ -59,6 +59,12 @@ export const KEKE = {
    * tall (so main roads now reach about 5°), and halved this so they drive the same.
    */
   slopePull: 20,
+  /**
+   * The grade past which a slope pulls no harder (25%, a real 12.5% with the hills twice as tall). The city's
+   * steepest street is 35.7%, where the full pull left the keke a top speed of 0.6 km/h; capped, it climbs at
+   * about 19 km/h. Gentler roads (zone 1's steepest is about 14%) drive the same.
+   */
+  slopeMax: 0.25,
   /** Slower than this with no throttle, the keke holds still on a slope instead of creeping. */
   holdSpeed: 0.5,
 } as const;
@@ -100,7 +106,8 @@ export function stepVehicle(
   }
   if (s.v > vmax) s.v -= (s.v - vmax) * 2.2 * dt;
   if (env.grade && (throttle !== 0 || Math.abs(s.v) > KEKE.holdSpeed)) {
-    s.v -= KEKE.slopePull * env.grade(s.x, s.y, s.h) * dt;
+    const grade = env.grade(s.x, s.y, s.h);
+    s.v -= KEKE.slopePull * Math.max(-KEKE.slopeMax, Math.min(KEKE.slopeMax, grade)) * dt;
   }
 
   s.steer += (steerInput - s.steer) * (1 - Math.exp(-9 * dt));
