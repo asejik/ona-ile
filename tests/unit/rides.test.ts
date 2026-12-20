@@ -42,6 +42,11 @@ describe('spots (CORE-5)', () => {
     }
   });
 
+  it('gives every named place a stop, the Post Office Terminus beside the flyover too', () => {
+    // R3b cut the road beside the flyover into pieces of about 7 m; the Terminus's stop is on along it.
+    expect(spots.map((s) => s.name)).toEqual(zone.spots.map((s) => s.name));
+  });
+
   it('only counts as "at the spot" when close and slow', () => {
     const s = spots[0]!;
     expect(atSpot(s, s.stopX + 1, s.stopY, 1)).toBe(true);
