@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { createWardens } from '../../src/sim/wardens';
+import { Flyovers } from '../../src/world/flyovers';
 import { roundaboutIslands } from '../../src/world/props';
 import { RoadNetwork } from '../../src/world/roads';
 import { WRONG_WAY, routeTree } from '../../src/world/routing';
@@ -44,6 +45,32 @@ describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
   it("has zone 1's wardens at zone 1's roundabouts", () => {
     const at = (z: typeof city) => createWardens(roundaboutIslands(z)).map((w) => [w.name, w.x, w.y]);
     expect(at(city)).toEqual(at(zone1));
+  });
+
+  it('raises its flyovers on smooth ramps that start on the road beyond a short bridge', () => {
+    const fly = new Flyovers(city);
+    for (const f of fly.list) {
+      expect(f.rise[0]).toBe(0);
+      expect(f.rise.at(-1)).toBe(0);
+      expect(Math.max(...f.rise)).toBeCloseTo(5.5, 1);
+      let last = 0;
+      for (let k = 1; k < f.pts.length; k++) {
+        const grade = (f.rise[k]! - f.rise[k - 1]!) / (f.along[k]! - f.along[k - 1]!);
+        expect(Math.abs(grade)).toBeLessThan(0.105);
+        expect(Math.abs(grade - last)).toBeLessThan(0.02);
+        last = grade;
+      }
+    }
+    const near = (x: number, y: number) =>
+      fly.list.filter((f) => f.pts.some(([px, py]) => Math.hypot(px - x, py - y) < 60));
+    // South of the centre OSM marks only a 57 m span: its ramps run on along the road at 7%.
+    const south = near(1719, -3988);
+    expect(south).toHaveLength(2);
+    for (const f of south) expect(f.along.at(-1)).toBeGreaterThan(250);
+    // Ibrahim Taiwo Road's bridge has side streets joining 30 m from its ends, and the bridges at the Airport
+    // Road / Asa Dam Road roundabout are pieces of its ring: no room for ramps, so they stay on the ground.
+    expect(near(-2324, -489)).toHaveLength(0);
+    expect(near(-4421, -2451)).toHaveLength(0);
   });
 
   it('covers the whole city box', () => {
