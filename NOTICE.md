@@ -17,7 +17,10 @@ and named places (`data/osm/ilorin_2026-12-16.json.gz`, fetched through the Over
 
 The build changes some geometry for the game: at the Post Office flyover it
 raises the flyover's deck on ramps, and moves the ground roads that run
-alongside it a few metres out from under the ramps. It also adds kerbs that
+alongside it a few metres out from under the ramps. Where OpenStreetMap marks
+only a bridge's span, the ramps run on along the road beyond it; a bridge with
+no room for ramps (a road joining close to its ends) is kept on the ground.
+It also adds kerbs that
 OpenStreetMap does not map: a median between the two halves of each dual
 carriageway, and a low kerb along the main roads' edges, open where roads,
 service roads and paths join.
