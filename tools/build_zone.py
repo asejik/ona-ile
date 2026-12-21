@@ -34,15 +34,16 @@ from collections import defaultdict
 BBOX = (4.550, 8.476, 4.572, 8.494)  # zone 1's box: left, bottom, right, top (lon/lat)
 # Map C2b: the zones this tool builds, picked by the output file's name. Every zone keeps zone 1's centre as
 # (0, 0), so positions, saves and story places line up between them. `furnish` is the box that gets buildings,
-# trees, shop fronts, walls, worship, canopies and stalls (C3 brings the rest of the city's). `also` names more
+# trees, shop fronts, walls, worship, canopies and stalls (Map C3a: the whole city box). `also` names more
 # OSM extracts in data/osm whose elements join the first (the first wins where both have one); story places are
 # looked up in the last of them, zone 1's, so they stay where zone 1 has them. `compact` writes the index's road
 # points compactly (see encode_index).
+CITY_BOX = (4.45, 8.40, 4.64, 8.56)
 ZONES = {
     "zone1-post-office": {"title": "Post Office & Unity Road", "box": BBOX, "furnish": BBOX,
                           "enrich": "zone1-post-office", "cover": "zone1-post-office", "also": [], "compact": False},
-    "ilorin": {"title": "Ilorin", "box": (4.45, 8.40, 4.64, 8.56), "furnish": BBOX,
-               "enrich": "zone1-post-office", "cover": "ilorin", "also": ["zone1-post-office_2026-11-07.json"],
+    "ilorin": {"title": "Ilorin", "box": CITY_BOX, "furnish": CITY_BOX, "enrich": "ilorin", "cover": "ilorin",
+               "also": ["ilorin-landmarks_2026-12-20.json.gz", "zone1-post-office_2026-11-07.json"],
                "compact": True},
 }
 SCALE = 1.0  # true size (owner, 2026-12-14): at 0.65, roads drawn at game width crushed real buildings
@@ -741,15 +742,22 @@ def shop_fronts_and_walls(buildings, roads, nodes, grid, cell, in_building):
     get a low wall along the road with a metal gate facing the house. Returns one bit mask per building (bit i:
     wall from corner i to i + 1 is a shop front), wall pieces [x0, y0, x1, y1] and gates [x0, y0, x1, y1].
     """
+    seg_lists = {}
+
     def near_segments(x, y):
+        """The road segments in the 3 x 3 cells around a point, each once (listed once per cell, Map C3a)."""
         gx, gy = int(math.floor(x / cell)), int(math.floor(y / cell))
-        seen = set()
-        for i in (gx - 1, gx, gx + 1):
-            for j in (gy - 1, gy, gy + 1):
-                for s in grid.get((i, j), []):
-                    if id(s) not in seen:
-                        seen.add(id(s))
-                        yield s
+        out = seg_lists.get((gx, gy))
+        if out is None:
+            seen, out = set(), []
+            for i in (gx - 1, gx, gx + 1):
+                for j in (gy - 1, gy, gy + 1):
+                    for s in grid.get((i, j), []):
+                        if id(s) not in seen:
+                            seen.add(id(s))
+                            out.append(s)
+            seg_lists[(gx, gy)] = out
+        return out
 
     def seg_dist(x, y, a, b):
         dx, dy = b[0] - a[0], b[1] - a[1]
@@ -758,8 +766,23 @@ def shop_fronts_and_walls(buildings, roads, nodes, grid, cell, in_building):
         qx, qy = a[0] + t * dx, a[1] + t * dy
         return math.hypot(x - qx, y - qy), qx, qy
 
-    def edge_dist(x, y):
-        return min((seg_dist(x, y, a, b)[0] - hw2 for a, b, hw2 in near_segments(x, y)), default=1e9)
+    near_cache = {}
+
+    def road_within(x, y, gap):
+        """Whether a road's edge is closer than `gap` (the same answer as the nearest edge's distance < gap).
+        Map C3a: each cell's 3 x 3 segments are listed once, each with its box widened by its half width and
+        the gap, so the city's millions of wall points skip most segments without measuring them."""
+        gx, gy = int(math.floor(x / cell)), int(math.floor(y / cell))
+        segs = near_cache.get((gx, gy, gap))
+        if segs is None:
+            r = gap + 0.01
+            segs = [(a, b, hw2, min(a[0], b[0]) - hw2 - r, max(a[0], b[0]) + hw2 + r, min(a[1], b[1]) - hw2 - r,
+                     max(a[1], b[1]) + hw2 + r) for a, b, hw2 in near_segments(x, y)]
+            near_cache[(gx, gy, gap)] = segs
+        for a, b, hw2, x0, x1, y0, y1 in segs:
+            if x0 <= x <= x1 and y0 <= y <= y1 and seg_dist(x, y, a, b)[0] - hw2 < gap:
+                return True
+        return False
 
     fronts = []
     for b in buildings:
@@ -854,7 +877,7 @@ def shop_fronts_and_walls(buildings, roads, nodes, grid, cell, in_building):
 
         def ok(t):
             x, y = at(t)
-            return edge_dist(x, y) >= WALL_OFF - 0.3 and not in_building(x, y) and not near_junction(x, y)
+            return not road_within(x, y, WALL_OFF - 0.3) and not in_building(x, y) and not near_junction(x, y)
 
         last = None
         for g in sorted(s["gates"]):
@@ -956,6 +979,19 @@ def _poly_area(b):
     return abs(sum(xs[i] * ys[i - 1] - xs[i - 1] * ys[i] for i in range(len(xs)))) / 2
 
 
+def _corner_grid(buildings, size=60.0):
+    """Buildings by the cell of their first corner (Map C3a): a search within `size` of a point looks in the
+    3 x 3 cells around it instead of every building in the city. Indices come out in ascending order."""
+    g = {}
+    for bi, b in enumerate(buildings):
+        g.setdefault((math.floor(b[1] / size), math.floor(b[2] / size)), []).append(bi)
+
+    def near(x, y):
+        gx, gy = math.floor(x / size), math.floor(y / size)
+        return sorted(bi for i in (gx - 1, gx, gx + 1) for j in (gy - 1, gy, gy + 1) for bi in g.get((i, j), []))
+    return near
+
+
 def forecourt(c, grid, cell):
     """The open ground in front of a canopy, from the road's edge to 1 m behind it, as a rectangle."""
     cx, cy, ux, uy, a, b = c
@@ -995,6 +1031,7 @@ def place_canopies(points, buildings, grid, cell):
 
     canopies = []
     removed = set()
+    near = _corner_grid(buildings)
     for kind, x, y in points:
         if kind != "fuel":
             continue
@@ -1020,7 +1057,8 @@ def place_canopies(points, buildings, grid, cell):
                     break
             if not ok:
                 continue
-            for bi, bld in enumerate(buildings):
+            for bi in near(cx, cy):
+                bld = buildings[bi]
                 xs, ys = bld[1::2], bld[2::2]
                 if bi in removed or abs(xs[0] - cx) > 60 or abs(ys[0] - cy) > 60:
                     continue
@@ -1072,9 +1110,20 @@ def place_landmarks(points, buildings, fronts, walls, gates, trees, canopies, gr
         xs, ys = b[1::2], b[2::2]
         return abs(sum(xs[i] * ys[i - 1] - xs[i - 1] * ys[i] for i in range(len(xs)))) / 2
 
+    # Map C3a: buildings by the cells their box (plus WORSHIP_REACH) covers, and by their first corner.
+    boxes = {}
+    for bi, b in enumerate(buildings):
+        xs, ys = b[1::2], b[2::2]
+        r = WORSHIP_REACH
+        for i in range(math.floor((min(xs) - r) / 50), math.floor((max(xs) + r) / 50) + 1):
+            for j in range(math.floor((min(ys) - r) / 50), math.floor((max(ys) + r) / 50) + 1):
+                boxes.setdefault((i, j), []).append(bi)
+    near = _corner_grid(buildings)
+
     def building_at(x, y):
         best = None
-        for bi, b in enumerate(buildings):
+        for bi in boxes.get((math.floor(x / 50), math.floor(y / 50)), []):
+            b = buildings[bi]
             xs, ys = b[1::2], b[2::2]
             if min(xs) - WORSHIP_REACH > x or max(xs) + WORSHIP_REACH < x:
                 continue
@@ -1099,16 +1148,24 @@ def place_landmarks(points, buildings, fronts, walls, gates, trees, canopies, gr
     # Open ground: off every road, outside buildings, away from walls and tree trunks.
     wall_list = walls + gates
 
+    wall_cells = {}
+    for w in wall_list:  # by the 20 m cells their box (plus 5 m, the most `wall_near` is asked for) covers
+        for i in range(math.floor((min(w[0], w[2]) - 5) / 20), math.floor((max(w[0], w[2]) + 5) / 20) + 1):
+            for j in range(math.floor((min(w[1], w[3]) - 5) / 20), math.floor((max(w[1], w[3]) + 5) / 20) + 1):
+                wall_cells.setdefault((i, j), []).append(w)
+
     def wall_near(x, y, r):
-        return any(_seg_dist(x, y, w[0], w[1], w[2], w[3])[0] < r for w in wall_list
+        assert r <= 5
+        return any(_seg_dist(x, y, w[0], w[1], w[2], w[3])[0] < r
+                   for w in wall_cells.get((math.floor(x / 20), math.floor(y / 20)), [])
                    if min(w[0], w[2]) - r <= x <= max(w[0], w[2]) + r and min(w[1], w[3]) - r <= y <= max(w[1], w[3]) + r)
 
     def clear(cx, cy, ux, uy, a, b, road_gap):
         for px, py in _rect_points(cx, cy, ux, uy, a + 0.5, b + 0.5):
             if in_building(px, py) or edge_dist(px, py) < road_gap:
                 return False
-        for bld in buildings:
-            xs, ys = bld[1::2], bld[2::2]
+        for bi in near(cx, cy):
+            xs, ys = buildings[bi][1::2], buildings[bi][2::2]
             if abs(xs[0] - cx) > 60 or abs(ys[0] - cy) > 60:
                 continue
             if any(_in_rect(xs[i], ys[i], cx, cy, ux, uy, a + 0.5, b + 0.5) for i in range(len(xs))):
@@ -1117,10 +1174,17 @@ def place_landmarks(points, buildings, fronts, walls, gates, trees, canopies, gr
 
     def cut_walls(cx, cy, ux, uy, a, b):
         """Removes the parts of compound walls and gates inside a rectangle; pieces under 1.5 m go too."""
+        reach = math.hypot(a, b) + 0.01  # no point further than this from the centre is inside the rectangle
         for lst in (walls, gates):
             kept = []
             for w in lst:
                 L = math.hypot(w[2] - w[0], w[3] - w[1])
+                if (min(w[0], w[2]) > cx + reach or max(w[0], w[2]) < cx - reach
+                        or min(w[1], w[3]) > cy + reach or max(w[1], w[3]) < cy - reach):
+                    # Map C3a: nowhere near, so whole, as the walk below would find (under 1.5 m, gone).
+                    if L >= 1.5:
+                        kept.append(w)
+                    continue
                 n = max(1, int(L / 0.25))
                 run, out = None, []
                 for k in range(n + 1):
@@ -2046,8 +2110,15 @@ def main(src, dst, overrides_path=None):
             for gy in range(int(min(ys) // CELL), int(max(ys) // CELL) + 1):
                 bcell.setdefault((gx, gy), []).append(bi)
 
+    # Map C3a: each building's box, so most of the cell's buildings are ruled out before the polygon test
+    # (a point outside the box is outside the polygon; same answers, the city's walls ask millions of times).
+    bbox = [(min(b[1::2]), min(b[2::2]), max(b[1::2]), max(b[2::2])) for b in buildings]
+
     def in_building(x, y):
         for bi in bcell.get((int(x // CELL), int(y // CELL)), []):
+            x0, y0, x1, y1 = bbox[bi]
+            if x < x0 or x > x1 or y < y0 or y > y1:
+                continue
             b = buildings[bi]
             xs, ys = b[1::2], b[2::2]
             hit = False

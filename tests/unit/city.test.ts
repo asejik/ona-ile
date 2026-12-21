@@ -103,16 +103,21 @@ describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
     expect(outside.length).toBeGreaterThan(junctions.length / 2);
   });
 
-  it('keeps zone 1 alone furnished with buildings until C3', () => {
+  it('furnishes the whole city: buildings, trees, walls and landmarks outside zone 1 too (Map C3a)', () => {
     const [zx0, zy0, zx1, zy1] = zone1.bounds;
-    let buildings = 0;
-    for (const a of areas) {
-      for (const b of a.buildings) {
-        buildings++;
-        expect(b[1]! > zx0 - 50 && b[1]! < zx1 + 50 && b[2]! > zy0 - 50 && b[2]! < zy1 + 50).toBe(true);
-      }
-    }
-    expect(buildings).toBe(zone1.buildings.length);
+    const outside = ([x, y]: readonly number[]) => x! < zx0 || x! > zx1 || y! < zy0 || y! > zy1;
+    const buildings = areas.flatMap((a) => a.buildings);
+    // 363,506 footprints in the city's data; a few are dropped where they stand on a road.
+    expect(buildings.length).toBeGreaterThan(330_000);
+    expect(buildings.filter((b) => outside([b[1]!, b[2]!])).length).toBeGreaterThan(300_000);
+    const trees = areas.flatMap((a) => a.trees);
+    expect(trees.length).toBeGreaterThan(400_000);
+    expect(trees.filter((t) => outside(t)).length).toBeGreaterThan(trees.length * 0.9);
+    expect(areas.flatMap((a) => a.walls).filter((w) => outside(w)).length).toBeGreaterThan(10_000);
+    // Landmarks only where OpenStreetMap has them: more mosques and churches than zone 1's.
+    const worship = areas.flatMap((a) => a.worship);
+    expect(worship.length).toBeGreaterThan(zone1.worship.length);
+    expect(areas.flatMap((a) => a.canopies).length).toBeGreaterThan(zone1.canopies.length);
   });
 
   it('stays inside its size budget', () => {
@@ -124,7 +129,9 @@ describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
       expect(n, f).toBeLessThan(40_000);
       total += n;
     }
-    expect(total).toBeLessThan(5_000_000);
+    // Owner (2026-12-21, Map C3a): the city streams, so its budget is what a player loads (the index and each
+    // tile, above) plus a cap on the whole city for the app's size, in place of the PRD's 5 MB per zone.
+    expect(total).toBeLessThan(25_000_000);
     expect(city.tiles!.keys.length).toBe(tileFiles.length);
   });
 

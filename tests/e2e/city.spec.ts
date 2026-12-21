@@ -52,6 +52,11 @@ test('the city loads with zone 1’s story, and its maps and traffic follow the 
     .poll(() => page.evaluate(() => window.__ona.tiles!.furnished), { timeout: 60_000 })
     .toBeGreaterThanOrEqual(9);
   await expect.poll(() => colours(page, '#minimap'), { timeout: 30_000 }).toBeGreaterThan(8);
+  // Map C3a: the city has its buildings, walls and trees out here too, and the view keeps the PRD budget.
+  await expect.poll(() => page.evaluate(() => window.__ona.tiles!.queued), { timeout: 60_000 }).toBe(0);
+  const far = await page.evaluate(() => window.__ona.stats!);
+  expect(far.calls).toBeLessThanOrEqual(150);
+  expect(far.triangles).toBeLessThanOrEqual(300_000);
   // The traffic left behind comes back around the keke, no further than the fog plus 220 m.
   await expect
     .poll(
