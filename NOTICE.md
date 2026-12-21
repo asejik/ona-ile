@@ -13,7 +13,8 @@ The game shows this credit on its title and credits screens.
 
 The city zone (`public/zones/ilorin.json`, Map C2b) is built from an extract of the whole city's roads, rivers
 and named places (`data/osm/ilorin_2026-12-16.json.gz`, fetched through the Overpass API; see
-`data/osm/README.md`) together with zone 1's extract.
+`data/osm/README.md`), an extract of its mosques, churches, filling stations and markets
+(`data/osm/ilorin-landmarks_2026-12-20.json.gz`, Map C3a) and zone 1's extract.
 
 The build changes some geometry for the game: at the Post Office flyover it
 raises the flyover's deck on ramps, and moves the ground roads that run
@@ -34,7 +35,8 @@ it (`tools/build_zone.py`, with `content/zones/`), are offered under the ODbL
 `data/enrich/` and the zone files carry building footprints from Overture Maps (OpenStreetMap, with
 Google Open Buildings and Microsoft ML Building footprints where OpenStreetMap has none), building heights
 from Google Open Buildings 2.5D Temporal, and tree positions and heights from the Meta and World Resources
-Institute canopy height maps. Credits: © OpenStreetMap contributors, Overture Maps Foundation; Google Open
+Institute canopy height maps. In the city zone (Map C3a) real heights cover the busiest parts of town and zone 1;
+elsewhere the build guesses the number of storeys, and outside town trees are thinned. Credits: © OpenStreetMap contributors, Overture Maps Foundation; Google Open
 Buildings (CC BY 4.0), containing modified Copernicus Sentinel data; Microsoft (ODbL 1.0); Meta and WRI
 (CC BY 4.0), source imagery © 2016 Maxar. See `data/enrich/README.md`.
 
