@@ -729,7 +729,16 @@ body.page {
   bottom: calc(max(12px, env(safe-area-inset-bottom)) + 120px);
   transform: translateX(-50%);
   border-radius: 99px;
+  white-space: nowrap;
   pointer-events: auto;
+}
+
+/* On phones in portrait it sits between the damage and speed chip, which reaches past the middle of the screen,
+   and the "Drag to drive" hint. */
+@media (max-width: 700px) and (orientation: portrait) {
+  .context-btn {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 96px + var(--touch-min) + var(--space-1));
+  }
 }
 
 .context-btn:active {
@@ -898,9 +907,13 @@ body.page {
   box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.12);
 }
 
-/* The fine print sits clear of the buttons above it. */
-.fine {
+/* The keys and the fine print sit clear of the buttons above them (`.card p` would take the margin away). */
+.card .keys,
+.card .fine {
   margin-top: var(--space-4);
+}
+
+.fine {
   font-size: var(--text-xs);
   color: var(--text-secondary);
 }
