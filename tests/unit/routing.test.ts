@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CHALLENGES } from '../../src/story/content';
 import { placeChallenges } from '../../src/world/challenges';
 import { RoadNetwork } from '../../src/world/roads';
-import { WRONG_WAY, routeFrom, routeTree } from '../../src/world/routing';
+import { WRONG_WAY, growingTree, routeFrom, routeTree } from '../../src/world/routing';
 import { buildSpots } from '../../src/world/spots';
 import { realZone } from './fixtures';
 
@@ -44,6 +44,44 @@ describe('routes keep to one-way roads (R5)', () => {
       if (cutOff.has(s.node)) continue;
       const tree = routeTree(roads, s.node);
       for (const f of spots) expect(tree.cost[f.node]!, `${f.name} to ${s.name}`).toBeLessThan(WRONG_WAY);
+    }
+  });
+
+  it('gives the same routes from a tree grown only as far as needed (C3b)', () => {
+    for (const s of spots) {
+      const whole = routeTree(roads, s.node);
+      const tree = growingTree(roads, s.node);
+      for (const from of spots) {
+        tree.reach(from.node);
+        for (let n = from.node; n >= 0; n = tree.next[n]!) {
+          expect(tree.dist[n]).toBe(whole.dist[n]);
+          expect(tree.cost[n]).toBe(whole.cost[n]);
+          expect(tree.next[n]).toBe(whole.next[n]);
+        }
+      }
+    }
+    // One short trip leaves most of the zone alone.
+    const near = growingTree(roads, spots[0]!.node);
+    near.reach(roads.adjacency[spots[0]!.node]![0]!.to);
+    expect(near.dist.filter((d) => Number.isFinite(d)).length).toBeLessThan(roads.mainNodes.length / 2);
+  });
+
+  it('finds the nearest node of the main network, near or far from any road (C3b)', () => {
+    const [x0, y0, x1, y1] = zone.bounds;
+    for (let i = 0; i < 200; i++) {
+      // A spread of points over the zone and 200 m past its edge.
+      const x = x0 - 200 + ((i * 0.618) % 1) * (x1 - x0 + 400);
+      const y = y0 - 200 + ((i * 0.414) % 1) * (y1 - y0 + 400);
+      let best = Infinity;
+      let node = -1;
+      for (const n of roads.mainNodes) {
+        const d = Math.hypot(zone.nodes[n]![0] - x, zone.nodes[n]![1] - y);
+        if (d < best) {
+          best = d;
+          node = n;
+        }
+      }
+      expect(roads.nearestMain(x, y), `${x}, ${y}`).toBe(node);
     }
   });
 

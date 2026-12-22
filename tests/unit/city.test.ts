@@ -1,8 +1,11 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
+import { KEKE } from '../../src/sim/vehicle';
 import { createWardens } from '../../src/sim/wardens';
 import { Flyovers } from '../../src/world/flyovers';
+import { CHALLENGES } from '../../src/story/content';
+import { bakePlaces, readPlaces } from '../../src/world/places';
 import { roundaboutIslands } from '../../src/world/props';
 import { RoadNetwork } from '../../src/world/roads';
 import { WRONG_WAY, routeTree } from '../../src/world/routing';
@@ -95,6 +98,20 @@ describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
     }
   });
 
+  it('carries the story places the game would find itself (Map C3b, tools/bake_places.mjs)', async () => {
+    const read = (c: number, r: number) => parseArea(JSON.parse(tileText.get(`t${c}_${r}.json`)!));
+    // After a change to the places' rules or data: npm run zone:ilorin.
+    expect(city.places).toEqual(await bakePlaces(city, CHALLENGES, KEKE.radius, read));
+    const { spots: stops, workshop, challenges } = readPlaces(city.places!, roads);
+    expect(stops).toEqual(spots);
+    expect(workshop).not.toBeNull();
+    expect(challenges.map((c) => c.id)).toEqual(CHALLENGES.map((c) => c.id));
+    for (const c of challenges) {
+      c.tree.reach(c.start.node);
+      expect(c.tree.dist[c.start.node]).toBe(c.d);
+    }
+  });
+
   it('has junctions with name plates and signposts across the city', () => {
     const junctions = areas.flatMap((a) => a.junctions);
     expect(junctions.length).toBeGreaterThan(1000);
@@ -140,7 +157,7 @@ describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
     expect(withGround.length).toBeGreaterThan(6000);
     for (const a of withGround) {
       expect(a.heights!.h.length % a.heights!.w).toBe(0);
-      for (const v of a.heights!.h) expect(v).toBeGreaterThanOrEqual(0);
+      expect(a.heights!.h.every((v) => v >= 0)).toBe(true);
     }
   });
 });

@@ -73,7 +73,7 @@ import type { DialogButton, Dialogs } from './ui/dialog';
 import type { TrackerState } from './ui/tracker';
 import type { ChallengePlace } from './world/challenges';
 import type { RoadNetwork } from './world/roads';
-import { routeFrom, routeTree, type Route, type RouteTree } from './world/routing';
+import { growingTree, routeFrom, type Route, type RouteTree } from './world/routing';
 import { atSpot as atStop, type Spot } from './world/spots';
 import type { Zone } from './world/zone';
 
@@ -148,7 +148,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
   const stopTree = (spot: number) => {
     let t = stopTrees.get(spot);
     if (!t) {
-      t = routeTree(d.roads, d.spots[spot]!.node);
+      t = growingTree(d.roads, d.spots[spot]!.node);
       stopTrees.set(spot, t);
     }
     return t;
@@ -191,6 +191,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
       o.spot,
       offers.map((x) => x.spot),
       d.rand,
+      stopTree,
     );
     if (!dest) {
       o.blocked = true;

@@ -1,5 +1,6 @@
 import './fonts.css';
 import './style.css';
+import type { Object3D } from 'three';
 import { createRideLoop } from './play';
 import { loadConfig } from './platform/config';
 import { crashReportsAllowed, loadConsent } from './platform/consent';
@@ -33,11 +34,10 @@ import { furnishTile, type Furnished } from './world/furnish';
 import { roundaboutIslands, seededRandom, type Tree } from './world/props';
 import { Channels, findBridges, riverObstacles } from './world/rivers';
 import { RoadNetwork } from './world/roads';
-import { TileStreamer, tileKey } from './world/tiles';
-import { buildSpots } from './world/spots';
+import { TileStreamer, tileKey, tilesNear } from './world/tiles';
 import { Terrain } from './world/terrain';
-import { placeWorkshop, WORKSHOP_NAME } from './world/workshop';
-import { placeChallenges } from './world/challenges';
+import { WORKSHOP_NAME } from './world/workshop';
+import { findPlaces, readPlaces, STORY_REACH } from './world/places';
 import { startPose } from './world/start';
 import { loadZone, parseArea, tileUrl } from './world/zone';
 import {
@@ -123,8 +123,8 @@ const SLOW_DEVICE =
   window.matchMedia('(pointer: coarse)').matches ||
   ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
 const SYSTEM_REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-/** Map C1: tiles within this of a pickup spot load first, so the workshop and challenge boards find clear kerbs. */
-const STORY_REACH = 170;
+/** C3b: a tile's meshes are built in steps; a frame starts no new step after this many milliseconds on them. */
+const BUILD_MS = 5;
 
 /** Which tiles to keep around the keke, from the view distance (fog) of the graphics setting. */
 function streamRadii(fogFar: number) {
@@ -189,7 +189,7 @@ async function boot(): Promise<void> {
   let sceneRef: GameScene | null = null;
   let minimapRef: Minimap | null = null;
   let fullMapRef: FullMap | null = null;
-  /** Tiles furnished but not yet built, nearest first when built (one a frame). */
+  /** Tiles furnished but not yet built, nearest first when built (a step or more a frame). */
   const meshQueue = new Set<string>();
   let treesChanged = false;
   const streamer: TileStreamer<Furnished> = new TileStreamer(tiles, streamRadii(quality.fogFar), {
@@ -235,10 +235,13 @@ async function boot(): Promise<void> {
       props.removeGroup(k);
       furnished.delete(k);
       meshQueue.delete(k);
+      if (building?.k === k) building = null;
       sceneRef?.removeTile(k);
       treesChanged = true;
     },
     failed: (_k, e) => reportError(e),
+    // C3b: one tile's props a frame, so several arriving together don't add up to a hitch.
+    furnishPerUpdate: 1,
   });
   const nearestQueued = (): string | undefined => {
     let best: string | undefined;
@@ -253,21 +256,31 @@ async function boot(): Promise<void> {
     }
     return best;
   };
-  const buildTile = (k: string) => {
-    meshQueue.delete(k);
+  /** The tile being built, a step at a time (C3b). */
+  let building: { k: string; steps: Generator<undefined, void> } | null = null;
+  /** Builds a tile's meshes, pausing between its parts; they all appear together at the end. */
+  function* tileSteps(k: string, scene: GameScene): Generator<undefined, void> {
     const f = furnished.get(k);
-    if (!f || !sceneRef) return;
+    if (!f) return;
     const [c, r] = k.split(',').map(Number) as [number, number];
     const s = tiles.size;
+    const objects: Object3D[] = [];
+    const add = (o: Object3D | null) => {
+      if (o) objects.push(o);
+    };
     const inTile = (x: number, y: number) => Math.floor(x / s) === c && Math.floor(y / s) === r;
     const cover =
       zone.coverGrid && f.area.landCover ? { grid: zone.coverGrid, patch: f.area.landCover } : null;
     const heights = f.area.heights && terrain.carve(f.area.heights);
-    const ground = buildGroundTile(zone.terrainGrid, heights, cover, sceneRef.groundTexture, c, r, s);
-    const rivers = buildRiverTile(zone.rivers, terrain, c, r, s);
-    const bridges = buildBridgeTile(terrain.bridges, terrain, c, r, s);
-    const decks = buildFlyoverTile(flyovers, zone, terrain, c, r, s);
-    const kerbs = buildKerbTile(f.area, flyovers, terrain);
+    add(buildGroundTile(zone.terrainGrid, heights, cover, scene.groundTexture, c, r, s));
+    yield;
+    add(buildRiverTile(zone.rivers, terrain, c, r, s));
+    add(buildBridgeTile(terrain.bridges, terrain, c, r, s));
+    yield;
+    add(buildFlyoverTile(flyovers, zone, terrain, c, r, s));
+    yield;
+    add(buildKerbTile(f.area, flyovers, terrain));
+    yield;
     const roadLayers = buildRoadTile(
       zone,
       roads,
@@ -278,23 +291,38 @@ async function boot(): Promise<void> {
       roadTiles.roads.get(k) ?? [],
       roadTiles.nodes.get(k) ?? [],
     );
-    sceneRef.addTile(
-      k,
-      [
-        ...(ground ? [ground] : []),
-        ...(rivers ? [rivers] : []),
-        ...(bridges ? [bridges] : []),
-        ...(decks ? [decks] : []),
-        ...(kerbs ? [kerbs] : []),
-        ...buildIslands(
-          islands.filter((i) => inTile(i.x, i.y)),
-          terrain,
-        ),
-        ...buildBuildings(f.area, zone.floorH, f.kiosks, terrain, sceneRef.materials, Infinity),
-        ...buildSignPosts(f.posts, terrain),
-      ],
-      roadLayers,
+    yield;
+    objects.push(
+      ...buildIslands(
+        islands.filter((i) => inTile(i.x, i.y)),
+        terrain,
+      ),
+      ...buildBuildings(f.area, zone.floorH, f.kiosks, terrain, scene.materials, Infinity),
     );
+    yield;
+    objects.push(...buildSignPosts(f.posts, terrain));
+    yield;
+    scene.addTile(k, objects, roadLayers);
+  }
+  /** Takes the tile being built (or tile `k`) one step on. */
+  const buildStep = (k: string): void => {
+    if (!sceneRef) return;
+    if (building?.k !== k) building = { k, steps: tileSteps(k, sceneRef) };
+    if (!building.steps.next().done) return;
+    building = null;
+    meshQueue.delete(k);
+  };
+  const buildTile = (k: string) => {
+    while (sceneRef && meshQueue.has(k)) buildStep(k);
+  };
+  /** A frame's share of building: the tile already begun, else the nearest one waiting. */
+  const buildSome = () => {
+    const until = performance.now() + BUILD_MS;
+    do {
+      const k = building?.k ?? nearestQueued();
+      if (!k) return;
+      buildStep(k);
+    } while (performance.now() < until);
   };
   /**
    * Map C2a: the ground is in tiles too, so the world waits until the keke's tile and the 8 around it are
@@ -315,29 +343,24 @@ async function boot(): Promise<void> {
   };
   const furnishedTrees = (): Tree[] => [...furnished.values()].flatMap((f) => f.trees);
   const signPosts = () => [...furnished.values()].flatMap((f) => f.posts);
-  // Story places look for clear kerbs near the pickup spots: their tiles come first.
-  await streamer.ensure([startPose(zone, roads), ...zone.spots], STORY_REACH);
+  const start = startPose(zone, roads);
+  // C3b: the tiles around the start; the rest load behind the title screen. Without the story's places in the
+  // zone file, finding them needs the tiles around each one too.
+  await streamer.ensure([start], tiles.size);
+  if (!zone.places) await streamer.ensure(zone.spots, STORY_REACH);
   const wardens = createWardens(islands);
   // Map C2b: in the city, traffic stays around the keke; what falls behind comes back just beyond the fog.
   const ring = CITY ? new TrafficRing(zone.nodes, roads, quality.fogFar + 20, quality.fogFar + 220) : null;
-  const origin = startPose(zone, roads);
   const npcs = createTraffic(
     roads,
     zone.nodes,
     rand,
     quality.traffic,
-    ring ? { ring, x: origin.x, y: origin.y } : undefined,
+    ring ? { ring, x: start.x, y: start.y } : undefined,
   );
-  const spots = buildSpots(zone, roads);
-  const workshop = placeWorkshop(zone, roads, spots, (x, y) => collide(x, y, 1.2).hit);
-  // TIME-1: challenge boards on kerbs clear of the pickup stops and the workshop.
-  const challenges = placeChallenges(
-    zone,
-    roads,
-    CHALLENGES,
-    [...spots, ...(workshop ? [workshop] : [])],
-    (x, y) => collide(x, y, 1.2).hit,
-  );
+  const { spots, workshop, challenges } = zone.places
+    ? readPlaces(zone.places, roads)
+    : findPlaces(zone, roads, CHALLENGES, (x, y, r) => collide(x, y, r).hit);
   // REAL-5: kept clear of every stop, so nobody waits (or finishes a challenge) beside a hole.
   const potholes = new Potholes(
     [],
@@ -353,7 +376,6 @@ async function boot(): Promise<void> {
   for (const [k, area] of streamer.loadedAreas()) potholes.add(k, area.potholes);
   potholesRef = potholes;
 
-  const start = startPose(zone, roads);
   const player = createVehicle(start.x, start.y, start.h);
   const sound = createSound();
   sound.muted = !settings.sound;
@@ -434,9 +456,9 @@ async function boot(): Promise<void> {
     route: () => ride.route?.pts ?? null,
   });
   fullMapRef = fullMap;
-  // The tiles around the start are built now, behind the title screen.
+  // The tiles around the start are built now, behind the title screen; the others follow a few steps a frame.
   streamer.update(player.x, player.y);
-  for (const k of [...meshQueue]) buildTile(k);
+  for (const [c, r] of tilesNear(player.x, player.y, tiles.size, tiles.size)) buildTile(tileKey(c, r));
   scene.setTrees(furnishedTrees());
   treesChanged = false;
   scene.setPotholes(potholes.list);
@@ -575,8 +597,7 @@ async function boot(): Promise<void> {
   });
   $('restartBtn').addEventListener('click', () => {
     pauseEl.hidden = true;
-    const s = startPose(zone, roads);
-    Object.assign(player, { x: s.x, y: s.y, h: s.h, v: 0 });
+    Object.assign(player, { x: start.x, y: start.y, h: start.h, v: 0 });
     ride.restart();
   });
   $('photoBtn').addEventListener('click', () => ride.takePhoto());
@@ -635,10 +656,9 @@ async function boot(): Promise<void> {
     const dt = Math.min(0.05, realDt);
     last = now;
     time += dt;
-    // Map C1: tiles near the keke load in, far ones go; one tile's meshes are built a frame.
+    // Map C1: tiles near the keke load in, far ones go; their meshes are built a few steps a frame (C3b).
     streamer.update(player.x, player.y);
-    const next = nearestQueued();
-    if (next) buildTile(next);
+    buildSome();
     if (treesChanged) {
       treesChanged = false;
       scene.setTrees(furnishedTrees());
