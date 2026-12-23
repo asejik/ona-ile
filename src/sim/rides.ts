@@ -75,10 +75,14 @@ export interface Offer {
 export const NEAR_M = 250;
 /** Offers never spawn right under the keke. */
 const MIN_SPAWN_M = 70;
+/** Map C3c: passengers wait within this of the keke (straight line) where there are stops, else at the nearest. */
+export const REACH_M = 1200;
 export const MAX_OFFERS = 3;
 
 /**
- * Tops up the waiting passengers to MAX_OFFERS and guarantees one within NEAR_M (CORE-4).
+ * Tops up the waiting passengers to MAX_OFFERS and guarantees one within NEAR_M (CORE-4) where a stop is that
+ * close. Map C3c: the city is 21 km across, so they wait around the keke, and one left far behind gives up when a
+ * free stop is less than half as far away (half, so they don't come and go as the keke moves).
  * Returns the offers that were added.
  */
 export function refillOffers(
@@ -108,6 +112,11 @@ export function refillOffers(
     return true;
   };
 
+  for (let i = offers.length - 1; i >= 0; i--) {
+    const d = dist(offers[i]!.spot);
+    if (d > REACH_M && free().some((s) => dist(s) < d / 2)) offers.splice(i, 1);
+  }
+
   // CORE-4: if nobody is waiting close by, swap the furthest offer for a close one.
   if (!offers.some((o) => dist(o.spot) <= NEAR_M)) {
     const near = free().filter((i) => dist(i) <= NEAR_M);
@@ -120,8 +129,11 @@ export function refillOffers(
     }
   }
   while (offers.length < MAX_OFFERS) {
-    const c = free();
-    if (!c.length || !add(c[Math.floor(rand() * c.length)]!)) break;
+    const all = free();
+    if (!all.length) break;
+    const around = all.filter((i) => dist(i) <= REACH_M);
+    const c = around.length ? around : [all.reduce((a, b) => (dist(b) < dist(a) ? b : a))];
+    if (!add(c[Math.floor(rand() * c.length)]!)) break;
   }
   return added;
 }
@@ -134,8 +146,9 @@ export interface Destination {
 }
 
 /**
- * A destination 250–1100 m away by road, else anything over 150 m. Null if none can be reached. `treeTo` gives the
- * routes to a spot; the game passes the ones it keeps, so they aren't worked out again at each pickup (C3b).
+ * A destination 250–1100 m away by road, else the nearest it finds over 150 m. Null if none can be reached. `treeTo`
+ * gives the routes to a spot; the game passes the ones it keeps, so they aren't worked out again at each pickup
+ * (C3b).
  */
 export function chooseDestination(
   roads: RoadNetwork,
@@ -145,19 +158,35 @@ export function chooseDestination(
   rand: () => number,
   treeTo: (spot: number) => RouteTree = (i) => growingTree(roads, spots[i]!.node),
 ): Destination | null {
-  const options = spots.map((_, i) => i).filter((i) => i !== from && !avoid.includes(i));
-  for (let i = options.length - 1; i > 0; i--) {
+  const away = (i: number) =>
+    Math.hypot(spots[i]!.stopX - spots[from]!.stopX, spots[i]!.stopY - spots[from]!.stopY);
+  const options = spots
+    .map((_, i) => i)
+    .filter((i) => i !== from && !avoid.includes(i))
+    .sort((a, b) => away(a) - away(b));
+  // Map C3c: a stop further than this in a straight line can't be within 1100 m by road, so the city's far stops
+  // are only tried, nearest first, when no closer one will do.
+  const close = options.filter((i) => away(i) < 1100);
+  for (let i = close.length - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1));
-    [options[i], options[j]] = [options[j]!, options[i]!];
+    [close[i], close[j]] = [close[j]!, close[i]!];
+  }
+  const far = options.slice(close.length);
+  // From a lone stop, not always to the same place: any that isn't much further than the nearest.
+  const similar = far.filter((i) => away(i) < 1.5 * away(far[0]!)).length;
+  if (similar > 1) {
+    const j = Math.floor(rand() * similar);
+    [far[0], far[j]] = [far[j]!, far[0]!];
   }
   let fallback: Destination | null = null;
-  for (const i of options) {
+  for (const i of [...close, ...far]) {
+    if (fallback && away(i) >= 1100) break;
     const tree = treeTo(i);
     tree.reach(spots[from]!.node);
     const d = tree.dist[spots[from]!.node]!;
     if (!Number.isFinite(d)) continue;
     if (d > 250 && d < 1100) return { spot: i, tree, d };
-    if (!fallback && d > 150) fallback = { spot: i, tree, d };
+    if (d > 150 && (!fallback || d < fallback.d)) fallback = { spot: i, tree, d };
   }
   return fallback;
 }

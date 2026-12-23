@@ -68,6 +68,12 @@ test('the city loads with zone 1’s story, and its maps and traffic follow the 
       { timeout: 60_000 },
     )
     .toBeLessThan(700);
+  // Map C3c: passengers wait out here too, not only in the centre (the nearest was 1.9 km away).
+  const nearest = await page.evaluate(() => {
+    const p = window.__ona.player!;
+    return Math.min(...window.__ona.game!.offers.map((o) => Math.hypot(o.stopX - p.x, o.stopY - p.y)));
+  });
+  expect(nearest).toBeLessThan(1200);
   await page.screenshot({ path: `test-results/city-far-${name}.png` });
   expect(errors).toEqual([]);
 });

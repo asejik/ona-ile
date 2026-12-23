@@ -4,6 +4,7 @@ import type { KeyValueStore } from '../../src/platform/storage';
 import {
   MAX_OFFERS,
   NEAR_M,
+  REACH_M,
   addRespect,
   askPrice,
   bumpComfort,
@@ -80,6 +81,31 @@ describe('offers (CORE-4)', () => {
       });
       if (anyNear) expect(near, `near ${s.name}`).toBe(true);
     }
+  });
+
+  // Map C3c: a row of stops 500 m apart, 20 km long, like the city's far ends.
+  const row = Array.from({ length: 41 }, (_, i) => ({ ...spots[0]!, stopX: i * 500, stopY: 0 }));
+  const away = (o: Offer, x: number) => Math.abs(row[o.spot]!.stopX - x);
+
+  it('keeps every passenger around the keke in a big city, and moves them along with it (Map C3c)', () => {
+    const rand = seededRandom(6);
+    const offers: Offer[] = [];
+    for (let x = 0; x <= 20_000; x += 50) {
+      refillOffers(offers, row, { x, y: 0 }, newGame(3), [], rand);
+      expect(offers).toHaveLength(MAX_OFFERS);
+      // Nobody is left behind: a stop within REACH_M always has room, so none waits at twice that or more.
+      for (const o of offers) expect(away(o, x), `at ${x}`).toBeLessThanOrEqual(2 * REACH_M);
+    }
+  });
+
+  it('sends the keke to the nearest stops where there are none around, and leaves them waiting there', () => {
+    const offers: Offer[] = [];
+    const rand = seededRandom(7);
+    refillOffers(offers, row, { x: -6000, y: 0 }, newGame(3), [], rand);
+    expect(offers.map((o) => o.spot).sort()).toEqual([0, 1, 2]);
+    const before = [...offers];
+    expect(refillOffers(offers, row, { x: -5900, y: 0 }, newGame(3), [], rand)).toEqual([]);
+    expect(offers).toEqual(before);
   });
 
   it('never offers Mama Bisi again once her story is done', () => {
