@@ -13,6 +13,11 @@ export interface RouteTree {
   cost: Float64Array;
   /** Next node towards the destination, or -1. */
   next: Int32Array;
+  /**
+   * C3b: works the tree out as far as `node`, so the values above are final for it and for every node on its
+   * route. The city has 130,000 nodes and most trips are about a kilometre, so the rest is left until asked for.
+   */
+  reach(node: number): void;
 }
 
 /**
@@ -22,69 +27,85 @@ export interface RouteTree {
  */
 export const WRONG_WAY = 5000;
 
-/** With `oneWay` false the tree ignores one-way rules (R5: to see how far they add to a route). */
+/** The whole tree. With `oneWay` false it ignores one-way rules (R5: to see how far they add to a route). */
 export function routeTree(roads: RoadNetwork, dest: number, oneWay = true): RouteTree {
+  const tree = growingTree(roads, dest, oneWay);
+  tree.reach(-1);
+  return tree;
+}
+
+/** C3b: a tree that is worked out only as far as it is asked to `reach`; the values are the whole tree's. */
+export function growingTree(roads: RoadNetwork, dest: number, oneWay = true): RouteTree {
   const n = roads.adjacency.length;
   const dist = new Float64Array(n).fill(Infinity);
   const cost = new Float64Array(n).fill(Infinity);
   const next = new Int32Array(n).fill(-1);
+  /** 1 once a node's values are final. */
+  const done = new Uint8Array(n);
   dist[dest] = 0;
   cost[dest] = 0;
-  // Binary heap of [node, distance].
-  const hn: number[] = [dest];
-  const hd: number[] = [0];
-  const swap = (i: number, j: number) => {
-    [hn[i], hn[j]] = [hn[j]!, hn[i]!];
-    [hd[i], hd[j]] = [hd[j]!, hd[i]!];
-  };
-  const push = (node: number, d: number) => {
-    hn.push(node);
-    hd.push(d);
-    let i = hn.length - 1;
+  // Binary heap of nodes by cost.
+  let heapNode = new Int32Array(1024);
+  let heapCost = new Float64Array(1024);
+  let size = 1;
+  heapNode[0] = dest;
+  const push = (node: number, c: number) => {
+    if (size === heapNode.length) {
+      const [oldNode, oldCost] = [heapNode, heapCost];
+      heapNode = new Int32Array(size * 2);
+      heapCost = new Float64Array(size * 2);
+      heapNode.set(oldNode);
+      heapCost.set(oldCost);
+    }
+    let i = size++;
     while (i > 0) {
       const p = (i - 1) >> 1;
-      if (hd[p]! <= hd[i]!) break;
-      swap(p, i);
+      if (heapCost[p]! <= c) break;
+      heapNode[i] = heapNode[p]!;
+      heapCost[i] = heapCost[p]!;
       i = p;
     }
+    heapNode[i] = node;
+    heapCost[i] = c;
   };
-  const pop = (): [number, number] => {
-    const top: [number, number] = [hn[0]!, hd[0]!];
-    const ln = hn.pop()!;
-    const ld = hd.pop()!;
-    if (hn.length) {
-      hn[0] = ln;
-      hd[0] = ld;
-      let i = 0;
-      for (;;) {
-        const l = 2 * i + 1;
-        const r = l + 1;
-        let m = i;
-        if (l < hn.length && hd[l]! < hd[m]!) m = l;
-        if (r < hn.length && hd[r]! < hd[m]!) m = r;
-        if (m === i) break;
-        swap(m, i);
-        i = m;
+  /** Takes the first entry off the heap (the caller has read it). */
+  const drop = () => {
+    const node = heapNode[--size]!;
+    const c = heapCost[size]!;
+    let i = 0;
+    for (;;) {
+      let m = 2 * i + 1;
+      if (m >= size) break;
+      if (m + 1 < size && heapCost[m + 1]! < heapCost[m]!) m++;
+      if (heapCost[m]! >= c) break;
+      heapNode[i] = heapNode[m]!;
+      heapCost[i] = heapCost[m]!;
+      i = m;
+    }
+    heapNode[i] = node;
+    heapCost[i] = c;
+  };
+  const reach = (until: number) => {
+    while (size && !done[until]) {
+      const node = heapNode[0]!;
+      const c = heapCost[0]!;
+      drop();
+      if (c > cost[node]!) continue;
+      done[node] = 1;
+      for (const e of roads.adjacency[node]!) {
+        // R5: the tree grows back from the destination, so it takes each edge the way a keke drives it, from
+        // e.to to this node; against a one-way rule that costs WRONG_WAY more.
+        const nc = c + e.len + (oneWay && !e.okBack ? WRONG_WAY : 0);
+        if (nc < cost[e.to]!) {
+          cost[e.to] = nc;
+          dist[e.to] = dist[node]! + e.len;
+          next[e.to] = node;
+          push(e.to, nc);
+        }
       }
     }
-    return top;
   };
-  while (hn.length) {
-    const [node, c] = pop();
-    if (c > cost[node]!) continue;
-    for (const e of roads.adjacency[node]!) {
-      // R5: the tree grows back from the destination, so it takes each edge the way a keke drives it, from
-      // e.to to this node; against a one-way rule that costs WRONG_WAY more.
-      const nc = c + e.len + (oneWay && !e.okBack ? WRONG_WAY : 0);
-      if (nc < cost[e.to]!) {
-        cost[e.to] = nc;
-        dist[e.to] = dist[node]! + e.len;
-        next[e.to] = node;
-        push(e.to, nc);
-      }
-    }
-  }
-  return { dest, dist, cost, next };
+  return { dest, dist, cost, next, reach };
 }
 
 export interface Route {
@@ -110,6 +131,11 @@ export function routeFrom(
   const hit = roads.nearest(x, y, level);
   if (hit.seg >= 0 && hit.dist < 6) {
     const s = roads.segments[hit.seg]!;
+    // Both ends join the network at the same place, so where one end isn't in the main one, neither is.
+    if (roads.isMain(s.a) || !roads.isMain(tree.dest)) {
+      tree.reach(s.a);
+      tree.reach(s.b);
+    }
     // R5: on a one-way road, heading for the end behind costs a wrong-way stretch.
     const fwd = roads.adjacency[s.a]!.some((e) => e.to === s.b && e.ok);
     const back = roads.adjacency[s.b]!.some((e) => e.to === s.a && e.ok);
@@ -118,15 +144,9 @@ export function routeFrom(
     start = ca < cb ? s.a : s.b;
   }
   if (start < 0 || !Number.isFinite(tree.dist[start]!)) {
-    let best = Infinity;
-    for (const i of roads.mainNodes) {
-      const [nx, ny] = nodes[i]!;
-      const d = Math.hypot(nx - x, ny - y);
-      if (d < best && Number.isFinite(tree.dist[i]!)) {
-        best = d;
-        start = i;
-      }
-    }
+    start = roads.nearestMain(x, y);
+    if (start >= 0) tree.reach(start);
+    if (start >= 0 && !Number.isFinite(tree.dist[start]!)) start = -1;
   }
   const pts: Vec2[] = [[x, y]];
   if (start < 0) return { pts, len: Infinity };

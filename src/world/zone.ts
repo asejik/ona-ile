@@ -5,6 +5,8 @@
  * World coordinates: x is east, y is north, in game metres (real distance × zone.scale).
  */
 
+import type { ZonePlaces } from './places';
+
 export type Vec2 = readonly [number, number];
 
 export interface ZoneRoad {
@@ -281,6 +283,8 @@ export interface Zone extends ZoneArea {
   rivers: { w: number; p: [number, number][] }[];
   /** Map C1: where the per-area data lives. Null for a zone file that holds it all. */
   tiles: ZoneTiles | null;
+  /** C3b: the story's places on the kerbs, found at build time (tools/bake_places.mjs); null when the game must. */
+  places: ZonePlaces | null;
 }
 
 /** Checks the fields the game relies on, so a bad file fails with a clear message. */
@@ -314,6 +318,7 @@ export function parseZone(data: unknown): Zone {
     canopies: Array.isArray(z.canopies) ? z.canopies : [],
     stalls: Array.isArray(z.stalls) ? z.stalls : [],
     tiles: z.tiles && typeof z.tiles.size === 'number' && Array.isArray(z.tiles.keys) ? z.tiles : null,
+    places: z.places && Array.isArray(z.places.spots) && z.places.spots.length ? z.places : null,
   } as Zone;
 }
 

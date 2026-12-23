@@ -51,16 +51,22 @@ jobs:
   city:
     name: City zone rebuilds from the pinned OSM extracts
     runs-on: ubuntu-latest
-    # Map C3a: the city's buildings, walls and landmarks take the build to about 10-12 minutes.
+    # Map C3a: about 1.5 minutes here, 10-12 on a busy laptop.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
       - name: Rebuild the city zone (Map C2b) and compare
         run: |
           python -I tools/build_zone.py data/osm/ilorin_2026-12-16.json.gz "$RUNNER_TEMP/ilorin.json" content/zones/ilorin.overrides.json
+          node tools/bake_places.mjs "$RUNNER_TEMP/ilorin.json"
           cmp "$RUNNER_TEMP/ilorin.json" public/zones/ilorin.json \
             || { echo "public/zones/ilorin.json differs from the pipeline output. Run npm run zone, don't hand-edit."; exit 1; }
           diff -r "$RUNNER_TEMP/ilorin" public/zones/ilorin > /dev/null \

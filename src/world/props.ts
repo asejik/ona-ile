@@ -178,15 +178,17 @@ export function placeKiosks(
     trees.map(([x, y]) => ({ x, y })),
     KIOSK_TREE_CLEAR,
   );
-  roads.segments.forEach((s, si) => {
-    if (s.hw < 5) return;
+  const [rx0, ry0, rx1, ry1] = [region.x0 - reach, region.y0 - reach, region.x1 + reach, region.y1 + reach];
+  for (const si of roads.segmentsNear(rx0, ry0, rx1, ry1)) {
+    const s = roads.segments[si]!;
+    if (s.hw < 5) continue;
     if (
-      Math.max(s.ax, s.bx) < region.x0 - reach ||
-      Math.min(s.ax, s.bx) > region.x1 + reach ||
-      Math.max(s.ay, s.by) < region.y0 - reach ||
-      Math.min(s.ay, s.by) > region.y1 + reach
+      Math.max(s.ax, s.bx) < rx0 ||
+      Math.min(s.ax, s.bx) > rx1 ||
+      Math.max(s.ay, s.by) < ry0 ||
+      Math.min(s.ay, s.by) > ry1
     )
-      return;
+      continue;
     const ex = s.bx - s.ax;
     const ey = s.by - s.ay;
     const len = Math.hypot(ex, ey);
@@ -216,7 +218,7 @@ export function placeKiosks(
       }
       out.push({ poly, colour });
     }
-  });
+  }
   return out;
 }
 

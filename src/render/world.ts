@@ -333,6 +333,18 @@ export function roadsByTile(
     else if (list[list.length - 1] !== v) list.push(v);
   };
   zone.roads.forEach((r, ri) => {
+    // Most roads lie inside one tile (C3b).
+    const [fx, fy] = zone.nodes[r.p[0]!]!;
+    const c = Math.floor(fx / size);
+    const t = Math.floor(fy / size);
+    const whole = r.p.every((i) => {
+      const [x, y] = zone.nodes[i]!;
+      return x > c * size && x < (c + 1) * size && y > t * size && y < (t + 1) * size;
+    });
+    if (whole) {
+      if (r.p.length > 1) add(roads, `${c},${t}`, ri);
+      return;
+    }
     const pts = splitAtTiles(
       r.p.map((i) => zone.nodes[i]!),
       size,
@@ -1134,7 +1146,8 @@ export function buildTrees(trees: Tree[], terrain: Terrain, max: number): TreeVi
     const p = new THREE.Vector3(t.x, terrain.heightAt(t.x, t.y) - 0.1, -t.y);
     return new THREE.Matrix4().compose(p, q, s);
   };
-  let matrices = trees.map(matrixOf);
+  /** Worked out when a tree is first drawn (C3b): a dense tile holds many more than are ever near enough. */
+  let matrices: (THREE.Matrix4 | undefined)[] = [];
   let lastX = Infinity;
   let lastY = Infinity;
   const view: TreeView = {
@@ -1152,8 +1165,9 @@ export function buildTrees(trees: Tree[], terrain: Terrain, max: number): TreeVi
       const n = Math.min(slots, near.length);
       for (let k = 0; k < n; k++) {
         const i = near[k]![1];
-        trunks.setMatrixAt(k, matrices[i]!);
-        crowns.setMatrixAt(k, matrices[i]!);
+        const m = (matrices[i] ??= matrixOf(trees[i]!));
+        trunks.setMatrixAt(k, m);
+        crowns.setMatrixAt(k, m);
         crowns.setColorAt(k, greens[trees[i]!.green]!);
       }
       trunks.count = crowns.count = n;
@@ -1162,7 +1176,7 @@ export function buildTrees(trees: Tree[], terrain: Terrain, max: number): TreeVi
     },
     setTrees(list) {
       trees = list;
-      matrices = list.map(matrixOf);
+      matrices = [];
       lastX = lastY = Infinity;
     },
   };
@@ -1383,9 +1397,19 @@ export function buildFlyoverTile(
     }
     quad(c, [...corners[0]!, hi], [...corners[1]!, hi], [...corners[2]!, hi], [...corners[3]!, hi]);
   };
-  for (const f of fly.list) {
+  // C3b: only the flyovers whose box reaches this tile; most tiles have none.
+  const [tx, ty] = [tileCol * size, tileRow * size];
+  const here = fly.list.filter(
+    ({ box: b }) => b[0] <= tx + size && b[2] >= tx && b[1] <= ty + size && b[3] >= ty,
+  );
+  if (!here.length) return null;
+  for (const f of here) {
     const others = fly.list.filter((o) => o !== f);
-    const inOther = (p: Pt) => others.some((o) => lineDist(p[0], p[1], o.pts) < o.hw - 0.3);
+    const inOther = (p: Pt) =>
+      others.some(
+        ({ box: b, pts, hw }) =>
+          p[0] > b[0] && p[0] < b[2] && p[1] > b[1] && p[1] < b[3] && lineDist(p[0], p[1], pts) < hw - 0.3,
+      );
     const left = offsetLine(f.pts, f.hw);
     const right = offsetLine(f.pts, -f.hw);
     for (let k = 1; k < f.pts.length; k++) {
@@ -1435,6 +1459,7 @@ export function buildFlyoverTile(
     }
   }
   for (const run of fly.parapets) {
+    if (!run.some((p, k) => k > 0 && mine(run[k - 1]!, p))) continue;
     const t = BRIDGE_PARAPET.thick / 2;
     const a = offsetLine(run, t);
     const c = offsetLine(run, -t);

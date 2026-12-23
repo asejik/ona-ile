@@ -24,6 +24,8 @@ const BLOCK_FROM = 1.2;
 const PILLAR_EVERY = 20;
 /** Half a pillar's side. */
 export const PILLAR_HALF = 0.7;
+/** Room between a pillar's middle and the edge of a road below. */
+const PILLAR_PAD = PILLAR_HALF * 1.5 + 1.2;
 
 export interface Flyover {
   /** Index into Zone.roads. */
@@ -38,7 +40,8 @@ export interface Flyover {
   box: [number, number, number, number];
 }
 
-const CELL = 50;
+/** Small cells: a deck has a point every 2 m, and riseAt looks at every piece in its cell (C3b). */
+const CELL = 10;
 const cellKey = (cx: number, cy: number) => (cx + 32768) * 65536 + (cy + 32768);
 
 export class Flyovers {
@@ -82,7 +85,14 @@ export class Flyovers {
     const ground = zone.roads.flatMap((r) => {
       if (r.rise) return [];
       const pts = r.p.map((k): Pt => [zone.nodes[k]![0], zone.nodes[k]![1]]);
-      return [{ w: r.w, pts, box: boxOf(pts) }];
+      const box = boxOf(pts);
+      // Only the roads that could be under a deck (C3b): its pillars stand inside its box.
+      const pad = r.w / 2 + PILLAR_PAD;
+      const under = this.list.some(
+        ({ box: b }) =>
+          box[0] - pad <= b[2] && b[0] <= box[2] + pad && box[1] - pad <= b[3] && b[1] <= box[3] + pad,
+      );
+      return under ? [{ w: r.w, pts, box }] : [];
     });
     const onGroundRoad = (p: Pt, pad: number) =>
       ground.some(
@@ -90,7 +100,8 @@ export class Flyovers {
       );
     for (const f of this.list) {
       const others = this.list.filter((o) => o !== f);
-      const inOther = (p: Pt, pad: number) => others.some((o) => lineDist(p[0], p[1], o.pts) < o.hw - pad);
+      const inOther = (p: Pt, pad: number) =>
+        others.some((o) => near(o.box, p[0], p[1], 0) && lineDist(p[0], p[1], o.pts) < o.hw - pad);
       const w = zone.roads[f.road]!.w;
       for (const side of [1, -1]) {
         // Parapets on the deck, on the outer edges (not inside the other half of a dual flyover).
@@ -121,7 +132,7 @@ export class Flyovers {
       for (let k = 0; k < f.pts.length; k++) {
         const p = f.pts[k]!;
         if (f.rise[k]! < FLY_CLEAR + 0.5 || f.along[k]! - last < PILLAR_EVERY) continue;
-        if (onGroundRoad(p, PILLAR_HALF * 1.5 + 1.2)) continue;
+        if (onGroundRoad(p, PILLAR_PAD)) continue;
         if (this.pillars.some((q) => Math.hypot(q.p[0] - p[0], q.p[1] - p[1]) < 6)) continue;
         const a = f.pts[Math.max(0, k - 1)]!;
         const b = f.pts[Math.min(f.pts.length - 1, k + 1)]!;
