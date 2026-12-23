@@ -738,6 +738,8 @@ body.page {
 @media (max-width: 700px) and (orientation: portrait) {
   .context-btn {
     bottom: calc(max(12px, env(safe-area-inset-bottom)) + 96px + var(--touch-min) + var(--space-1));
+    /* Narrower, so larger text stays clear of the Horn button. */
+    padding-inline: var(--space-3);
   }
 }
 
