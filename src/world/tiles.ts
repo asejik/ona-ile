@@ -53,6 +53,11 @@ export interface StreamHooks<F> {
   unfurnish(key: TileKey, furnished: F): void;
   /** A fetch failed; it is tried again on a later update. */
   failed?(key: TileKey, error: unknown): void;
+  /**
+   * At most this many tiles are furnished by one update, nearest first (all that are ready when left out). The
+   * keke's tile and the 8 around it don't count: after a teleport the world waits for them, so they come at once.
+   */
+  furnishPerUpdate?: number;
 }
 
 /** At most this many tile files in flight at once. */
@@ -85,7 +90,14 @@ export class TileStreamer<F> {
     this.updates++;
     const { size, radii } = this;
     for (const [c, r] of tilesNear(x, y, radii.data, size)) this.request(c, r);
-    for (const [c, r] of tilesNear(x, y, radii.furnish, size)) this.tryFurnish(c, r);
+    let left = this.hooks.furnishPerUpdate ?? Infinity;
+    for (const [c, r] of tilesNear(x, y, radii.furnish, size)
+      .filter(([c, r]) => !this.furnished.has(tileKey(c, r)))
+      .sort((a, b) => tileDistance(x, y, ...a, size) - tileDistance(x, y, ...b, size))) {
+      const around = Math.abs(c - Math.floor(x / size)) <= 1 && Math.abs(r - Math.floor(y / size)) <= 1;
+      if (!around && left <= 0) continue;
+      if (this.tryFurnish(c, r) && !around) left--;
+    }
     for (const [k, f] of this.furnished) {
       const [c, r] = parseKey(k);
       if (tileDistance(x, y, c, r, size) > radii.drop) {
@@ -165,16 +177,18 @@ export class TileStreamer<F> {
     return p;
   }
 
-  private tryFurnish(c: number, r: number): void {
+  /** Furnishes the tile if it isn't yet and its data is here. True when it did. */
+  private tryFurnish(c: number, r: number): boolean {
     const k = tileKey(c, r);
-    if (this.furnished.has(k)) return;
+    if (this.furnished.has(k)) return false;
     const area = this.data.get(k);
-    if (!area) return;
+    if (!area) return false;
     for (const [nc, nr] of neighbours(c, r)) {
       const nk = tileKey(nc, nr);
-      if (this.exists.has(nk) && !this.data.has(nk)) return;
+      if (this.exists.has(nk) && !this.data.has(nk)) return false;
     }
     this.furnished.set(k, this.hooks.furnish(k, area, c, r));
+    return true;
   }
 
   get furnishedCount(): number {

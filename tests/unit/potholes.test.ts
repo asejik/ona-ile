@@ -57,14 +57,15 @@ describe('pothole placement in zone 1', () => {
   });
 
   it('keeps them out of junctions and apart from each other', () => {
-    for (const [x, y] of zone.potholes) {
-      for (const j of zone.junctions) expect(Math.hypot(x - j.x, y - j.y)).toBeGreaterThan(20);
-    }
+    // The closest pair of each kind: one check on it says the same as a check on every pair, much faster.
+    let toJunction = Infinity;
+    let apart = Infinity;
     zone.potholes.forEach(([x, y], i) => {
-      zone.potholes
-        .slice(i + 1)
-        .forEach(([x2, y2]) => expect(Math.hypot(x - x2, y - y2)).toBeGreaterThan(17));
+      for (const j of zone.junctions) toJunction = Math.min(toJunction, Math.hypot(x - j.x, y - j.y));
+      for (const [x2, y2] of zone.potholes.slice(i + 1)) apart = Math.min(apart, Math.hypot(x - x2, y - y2));
     });
+    expect(toJunction).toBeGreaterThan(20);
+    expect(apart).toBeGreaterThan(17);
   });
 
   it('puts most on side streets, fewer on main roads', () => {

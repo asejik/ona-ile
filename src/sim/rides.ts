@@ -4,7 +4,7 @@
  */
 import { PASSENGERS, type Passenger } from '../story/content';
 import type { RoadNetwork } from '../world/roads';
-import { routeTree, type RouteTree } from '../world/routing';
+import { growingTree, type RouteTree } from '../world/routing';
 import type { Spot } from '../world/spots';
 
 export interface GameState {
@@ -133,13 +133,17 @@ export interface Destination {
   d: number;
 }
 
-/** A destination 250–1100 m away by road, else anything over 150 m. Null if none can be reached. */
+/**
+ * A destination 250–1100 m away by road, else anything over 150 m. Null if none can be reached. `treeTo` gives the
+ * routes to a spot; the game passes the ones it keeps, so they aren't worked out again at each pickup (C3b).
+ */
 export function chooseDestination(
   roads: RoadNetwork,
   spots: Spot[],
   from: number,
   avoid: number[],
   rand: () => number,
+  treeTo: (spot: number) => RouteTree = (i) => growingTree(roads, spots[i]!.node),
 ): Destination | null {
   const options = spots.map((_, i) => i).filter((i) => i !== from && !avoid.includes(i));
   for (let i = options.length - 1; i > 0; i--) {
@@ -148,7 +152,8 @@ export function chooseDestination(
   }
   let fallback: Destination | null = null;
   for (const i of options) {
-    const tree = routeTree(roads, spots[i]!.node);
+    const tree = treeTo(i);
+    tree.reach(spots[from]!.node);
     const d = tree.dist[spots[from]!.node]!;
     if (!Number.isFinite(d)) continue;
     if (d > 250 && d < 1100) return { spot: i, tree, d };

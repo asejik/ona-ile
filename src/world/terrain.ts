@@ -15,6 +15,8 @@ import type { Flyovers } from './flyovers';
 import { onDeck, type Bridge, type Channels } from './rivers';
 import type { TerrainPatch, ZoneGrid, ZoneTerrain } from './zone';
 
+/** Side of the cells the bridges' decks are looked up in. */
+const DECK_CELL = 50;
 const key = (c: number, r: number) => (c + 4096) * 8192 + (r + 4096);
 
 export class Terrain {
@@ -24,6 +26,8 @@ export class Terrain {
   /** How far each grid corner is cut down for the rivers (NaN until first asked). */
   private readonly cuts: Float32Array | null;
   private decks: readonly Bridge[] = [];
+  /** C3b: the decks whose box touches each cell, so a height looks at the ones nearby, not at every bridge. */
+  private readonly deckCells = new Map<number, Bridge[]>();
   private fly: Flyovers | null = null;
 
   /** A whole grid (with `h`), or the grid's shape with tiles of `tileSize` metres adding their patches. */
@@ -40,6 +44,14 @@ export class Terrain {
   /** The bridges whose decks `heightAt` stands on. */
   setBridges(bridges: readonly Bridge[]): void {
     this.decks = bridges;
+    this.deckCells.clear();
+    for (const b of bridges)
+      for (let c = Math.floor(b.box[0] / DECK_CELL); c <= Math.floor(b.box[2] / DECK_CELL); c++)
+        for (let r = Math.floor(b.box[1] / DECK_CELL); r <= Math.floor(b.box[3] / DECK_CELL); r++) {
+          const list = this.deckCells.get(key(c, r));
+          if (list) list.push(b);
+          else this.deckCells.set(key(c, r), [b]);
+        }
   }
 
   get bridges(): readonly Bridge[] {
@@ -101,7 +113,8 @@ export class Terrain {
    */
   heightAt(x: number, y: number, level = 0): number {
     const lift = this.fly ? this.fly.lift(x, y, level) : 0;
-    for (const b of this.decks) if (onDeck(b, x, y)) return this.sample(x, y, false) + lift;
+    const near = this.deckCells.get(key(Math.floor(x / DECK_CELL), Math.floor(y / DECK_CELL)));
+    if (near) for (const b of near) if (onDeck(b, x, y)) return this.sample(x, y, false) + lift;
     return this.sample(x, y, true) + lift;
   }
 

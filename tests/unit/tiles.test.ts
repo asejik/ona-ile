@@ -175,6 +175,34 @@ describe('TileStreamer', () => {
     expect(s.ready(1100, 900)).toBe(true);
   });
 
+  it('furnishes the tiles around the keke at once and the others a few an update, nearest first (C3b)', async () => {
+    const order: string[] = [];
+    const s = new TileStreamer<string>(
+      index.tiles!,
+      { furnish: 380, drop: 530, data: 740, keep: 1080 },
+      {
+        fetch: async (c, r) => tiles.get(tileKey(c, r))!,
+        furnish: (k) => {
+          order.push(k);
+          return k;
+        },
+        unfurnish: () => undefined,
+        furnishPerUpdate: 1,
+      },
+    );
+    // Everything it needs is here already, so only the limit spreads the work.
+    await Promise.all(tilesNear(10, 10, 1000, size).map(([c, r]) => s.request(c, r, true)));
+    const here = tilesNear(10, 10, 380, size).filter(([c, r]) => tiles.has(tileKey(c, r)));
+    const around = here.filter(([c, r]) => Math.abs(c) <= 1 && Math.abs(r) <= 1);
+    expect(here.length).toBeGreaterThan(around.length + 2);
+    s.update(10, 10);
+    for (const [c, r] of around) expect(s.ready((c + 0.5) * size, (r + 0.5) * size)).toBe(true);
+    expect(s.furnishedCount).toBe(around.length + 1);
+    s.update(10, 10);
+    expect(s.furnishedCount).toBe(around.length + 2);
+    expect(order[0]).toBe('0,0');
+  });
+
   it('ensure() furnishes tiles away from the keke', async () => {
     const { s } = make();
     await s.ensure([{ x: -1000, y: -800 }], 100);

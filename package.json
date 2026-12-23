@@ -14,7 +14,7 @@
     "test:e2e": "playwright test",
     "zone": "npm run zone:post-office && npm run zone:ilorin",
     "zone:post-office": "python -I tools/build_zone.py data/osm/zone1-post-office_2026-11-07.json public/zones/zone1-post-office.json content/zones/zone1-post-office.overrides.json",
-    "zone:ilorin": "python -I tools/build_zone.py data/osm/ilorin_2026-12-16.json.gz public/zones/ilorin.json content/zones/ilorin.overrides.json",
+    "zone:ilorin": "python -I tools/build_zone.py data/osm/ilorin_2026-12-16.json.gz public/zones/ilorin.json content/zones/ilorin.overrides.json && node tools/bake_places.mjs public/zones/ilorin.json",
     "android:build": "node scripts/android-build.mjs"
   },
   "dependencies": {
@@ -36,5 +36,8 @@
     "typescript-eslint": "8.76.0",
     "vite": "8.4.4",
     "vitest": "5.1.0"
+  },
+  "overrides": {
+    "plist": "5.2.2"
   }
 }

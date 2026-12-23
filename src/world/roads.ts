@@ -47,6 +47,7 @@ export class RoadNetwork {
   readonly nodeWidth: Float32Array;
   /** Nodes in the largest connected piece of the network (used for routing). */
   readonly mainNodes: number[];
+  private readonly main: Uint8Array;
   /**
    * Map C2b: the grid as packed arrays over the network's extent (the city's 380,000 cells as separate lists
    * took over 100 MB): cell k's segments are cellSegs[cellStart[k]] up to cellSegs[cellStart[k + 1]].
@@ -115,6 +116,8 @@ export class RoadNetwork {
     this.cellStart = start;
     this.cellSegs = segs;
     this.mainNodes = this.largestComponent();
+    this.main = new Uint8Array(nodes.length);
+    for (const i of this.mainNodes) this.main[i] = 1;
   }
 
   /** Signed distance to the nearest road edge at (x, y); with `level` (R3b), only roads on that level. */
@@ -139,6 +142,64 @@ export class RoadNetwork {
       }
     }
     return { dist: best, seg };
+  }
+
+  /** C3b: the segments in the grid cells the box touches, in order: every one that reaches into it, and a few more. */
+  segmentsNear(x0: number, y0: number, x1: number, y1: number): number[] {
+    const found = new Set<number>();
+    const c0 = Math.max(0, Math.floor(x0 / CELL) - this.gx0);
+    const c1 = Math.min(this.cols - 1, Math.floor(x1 / CELL) - this.gx0);
+    const r0 = Math.max(0, Math.floor(y0 / CELL) - this.gy0);
+    const r1 = Math.min(this.rows - 1, Math.floor(y1 / CELL) - this.gy0);
+    for (let r = r0; r <= r1; r++)
+      for (let c = c0; c <= c1; c++) {
+        const cell = r * this.cols + c;
+        for (let k = this.cellStart[cell]!; k < this.cellStart[cell + 1]!; k++) found.add(this.cellSegs[k]!);
+      }
+    return [...found].sort((a, b) => a - b);
+  }
+
+  /** Is this node in the largest connected piece of the network? */
+  isMain(node: number): boolean {
+    return this.main[node] === 1;
+  }
+
+  /** The node of the main network nearest to (x, y), or -1 when it has none. */
+  nearestMain(x: number, y: number): number {
+    const { nodes } = this.zone;
+    const gx = Math.floor(x / CELL) - this.gx0;
+    const gy = Math.floor(y / CELL) - this.gy0;
+    let best = Infinity;
+    let node = -1;
+    const look = (c: number, r: number) => {
+      if (c < 0 || c >= this.cols || r < 0 || r >= this.rows) return;
+      const cell = r * this.cols + c;
+      for (let k = this.cellStart[cell]!; k < this.cellStart[cell + 1]!; k++) {
+        const s = this.segments[this.cellSegs[k]!]!;
+        for (const i of [s.a, s.b]) {
+          if (!this.main[i]) continue;
+          const [nx, ny] = nodes[i]!;
+          const d = Math.hypot(nx - x, ny - y);
+          if (d < best || (d === best && i < node)) {
+            best = d;
+            node = i;
+          }
+        }
+      }
+    };
+    // Ring by ring of cells outwards: every node within k cells' width has been seen once ring k has.
+    const rings = Math.max(Math.abs(gx), Math.abs(gx - this.cols), Math.abs(gy), Math.abs(gy - this.rows));
+    for (let k = 0; k <= rings && best > (k - 1) * CELL; k++) {
+      for (let c = gx - k; c <= gx + k; c++) {
+        look(c, gy - k);
+        if (k) look(c, gy + k);
+      }
+      for (let r = gy - k + 1; r < gy + k; r++) {
+        look(gx - k, r);
+        look(gx + k, r);
+      }
+    }
+    return node;
   }
 
   /** Name of the road at (x, y), or "" when off-road or unnamed; with `level`, only roads on that level. */
