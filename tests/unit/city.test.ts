@@ -5,10 +5,11 @@ import { KEKE } from '../../src/sim/vehicle';
 import { createWardens } from '../../src/sim/wardens';
 import { Flyovers } from '../../src/world/flyovers';
 import { CHALLENGES } from '../../src/story/content';
-import { bakePlaces, readPlaces } from '../../src/world/places';
-import { roundaboutIslands } from '../../src/world/props';
+import { chooseDestination } from '../../src/sim/rides';
+import { STOP_GAP, STOP_REACH, bakePlaces, readPlaces } from '../../src/world/places';
+import { roundaboutIslands, seededRandom } from '../../src/world/props';
 import { RoadNetwork } from '../../src/world/roads';
-import { WRONG_WAY, routeTree } from '../../src/world/routing';
+import { WRONG_WAY, growingTree, routeTree, type RouteTree } from '../../src/world/routing';
 import { buildSpots } from '../../src/world/spots';
 import { parseArea, parseZone } from '../../src/world/zone';
 import { realZone } from './fixtures';
@@ -103,13 +104,49 @@ describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
     // After a change to the places' rules or data: npm run zone:ilorin.
     expect(city.places).toEqual(await bakePlaces(city, CHALLENGES, KEKE.radius, read));
     const { spots: stops, workshop, challenges } = readPlaces(city.places!, roads);
-    expect(stops).toEqual(spots);
+    // The story's stops come first, as the game finds them; then the junctions' (Map C3c, below).
+    expect(stops.slice(0, spots.length)).toEqual(spots);
     expect(workshop).not.toBeNull();
     expect(challenges.map((c) => c.id)).toEqual(CHALLENGES.map((c) => c.id));
     for (const c of challenges) {
       c.tree.reach(c.start.node);
       expect(c.tree.dist[c.start.node]).toBe(c.d);
     }
+  });
+
+  it('has pickup stops across the city, each with a kerb, a name of its own and legal roads (Map C3c)', () => {
+    const all = city.places!.spots;
+    const added = all.slice(spots.length);
+    expect(added.length).toBeGreaterThan(40);
+    expect(new Set(all.map((s) => s.name)).size).toBe(all.length);
+    const toHome = routeTree(roads, all[0]!.node);
+    for (const s of added) {
+      expect(roads.nearest(s.kerbX, s.kerbY).dist, `${s.name}: kerb`).toBeGreaterThan(0);
+      expect(roads.nearest(s.stopX, s.stopY).dist, `${s.name}: stop`).toBeLessThan(0);
+      const gaps = all.filter((o) => o !== s).map((o) => Math.hypot(o.stopX - s.stopX, o.stopY - s.stopY));
+      expect(Math.min(...gaps), s.name).toBeGreaterThanOrEqual(STOP_GAP);
+      expect(Math.min(...gaps), s.name).toBeLessThanOrEqual(STOP_REACH);
+      // There and back without a wrong-way stretch, which would cost more than its length.
+      const from = routeTree(roads, s.node);
+      const home = all[0]!.node;
+      expect(toHome.cost[s.node]!, `${s.name} to the centre`).toBeCloseTo(toHome.dist[s.node]!, 3);
+      expect(from.cost[home]!, `the centre to ${s.name}`).toBeCloseTo(from.dist[home]!, 3);
+    }
+  });
+
+  it('gives every stop somewhere to go, close by where there is a stop close by (Map C3c)', () => {
+    const all = city.places!.spots;
+    const trees = new Map<number, RouteTree>();
+    const treeTo = (i: number) => {
+      const t = trees.get(i) ?? growingTree(roads, all[i]!.node);
+      trees.set(i, t);
+      return t;
+    };
+    const trips = all.map((_, i) => chooseDestination(roads, all, i, [], seededRandom(i), treeTo)!.d);
+    expect(Math.min(...trips)).toBeGreaterThan(150);
+    // The longest is a trip out to a lone stop on the edge of town; most are the usual length.
+    expect(Math.max(...trips)).toBeLessThan(6000);
+    expect(trips.filter((d) => d < 1100).length).toBeGreaterThan(all.length / 2);
   });
 
   it('has junctions with name plates and signposts across the city', () => {

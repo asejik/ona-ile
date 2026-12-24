@@ -134,6 +134,9 @@ export interface RideDeps {
   level?: () => number;
 }
 
+/** Map C3c: route trees kept for the pickup stops, at most. */
+const STOP_TREES = 12;
+
 export function createRideLoop(d: RideDeps): RideLoop {
   /** At a stop: stopped there, on the ground (R3b: not passing over it on a flyover's deck). */
   const atSpot = (s: Spot, x: number, y: number, speed: number) => !d.level?.() && atStop(s, x, y, speed);
@@ -143,14 +146,17 @@ export function createRideLoop(d: RideDeps): RideLoop {
   let offers: Offer[] = [];
   let route: Route | null = null;
   let routeTimer = 0;
-  /** R5: route trees to the pickup stops, built the first time a passenger waits there. */
+  /**
+   * R5: route trees to the pickup stops, built the first time a passenger waits there. Map C3c: each takes about
+   * 3 MB in the city, so only the ones used last are kept.
+   */
   const stopTrees = new Map<number, RouteTree>();
   const stopTree = (spot: number) => {
-    let t = stopTrees.get(spot);
-    if (!t) {
-      t = growingTree(d.roads, d.spots[spot]!.node);
-      stopTrees.set(spot, t);
-    }
+    const t = stopTrees.get(spot) ?? growingTree(d.roads, d.spots[spot]!.node);
+    // A Map keeps the order entries were added in, so the first is the one used longest ago.
+    stopTrees.delete(spot);
+    stopTrees.set(spot, t);
+    if (stopTrees.size > STOP_TREES) stopTrees.delete(stopTrees.keys().next().value!);
     return t;
   };
   let photoTarget: number | null = null;
