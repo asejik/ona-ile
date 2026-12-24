@@ -23,14 +23,16 @@ test('tiles load around the keke wherever it goes (Map C1)', async ({ page }) =>
   expect(Math.hypot(far.x - start.x, far.y - start.y)).toBeGreaterThan(5000);
   await page.evaluate(([x, y]) => window.__ona.game!.teleport(x!, y!, 0), [far.x, far.y]);
 
-  // The world waits until the ground there has loaded, then the new tiles are built one a frame.
-  // Nothing is queued until they arrive, so wait for the tiles as well.
-  await expect
-    .poll(() => page.evaluate(() => window.__ona.tiles!.furnished), { timeout: 60_000 })
-    .toBeGreaterThan(4);
+  // The world waits until the ground there has loaded, then the new tiles are built one a frame. Until they
+  // arrive the counts are still the old place's, so wait for this junction's own signpost, which comes with its
+  // tile: something solid is still solid.
+  const signsHere = () =>
+    page.evaluate(
+      ([x, y]) => window.__ona.signs!.filter((s) => Math.hypot(s.x - x!, s.y - y!) < 100).length,
+      [far.x, far.y],
+    );
+  await expect.poll(signsHere, { timeout: 60_000 }).toBeGreaterThan(0);
   await expect.poll(() => page.evaluate(() => window.__ona.tiles!.queued), { timeout: 60_000 }).toBe(0);
-  // Something solid is still solid: the signposts near here came with their tiles.
-  const signs = await page.evaluate(() => window.__ona.signs!.length);
-  expect(signs).toBeGreaterThan(0);
+  expect((await page.evaluate(() => window.__ona.tiles!)).furnished).toBeGreaterThan(4);
   expect(errors).toEqual([]);
 });
