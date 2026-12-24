@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { Obstacles } from '../../src/world/collision';
+import { Flyovers } from '../../src/world/flyovers';
 import { roundaboutIslands } from '../../src/world/props';
 import { RoadNetwork } from '../../src/world/roads';
-import { MAX_BLADES, pickBlades, placeSignPosts, signText } from '../../src/world/signs';
+import { MAX_BLADES, lowPosts, pickBlades, placeSignPosts, signText } from '../../src/world/signs';
 import { realZone } from './fixtures';
 
 const zone = realZone();
@@ -74,5 +75,46 @@ describe('minimap names', async () => {
     expect(shortName('Sulu Gambari Road')).toBe('Sulu Gambari Rd');
     expect(shortName('Mubo Street')).toBe('Mubo St');
     expect(shortName('Ahmadu Bello Way')).toBe('Ahmadu Bello Way');
+  });
+});
+
+describe('signs under a flyover', () => {
+  const fly = new Flyovers(zone);
+  const under = placeSignPosts(
+    zone,
+    roads,
+    islands,
+    (x, y) => buildings.collide(x, y, 0.6).hit,
+    undefined,
+    (x, y) => fly.over(x, y, 2.5),
+  ).filter((p) => fly.over(p.x, p.y, 2.5));
+
+  it('stay below the deck: at most three boards a post, all of them still there', () => {
+    // The Post Office Roundabout, below the Murtala Muhammad Way flyover.
+    expect(under.length).toBeGreaterThan(1);
+    for (const p of under) expect(p.plates.length + p.blades.length).toBeLessThanOrEqual(3);
+    const tall = posts.filter((p) => fly.over(p.x, p.y, 2.5));
+    const names = (list: typeof posts) =>
+      list.flatMap((p) => [...p.plates.map((x) => x.name), ...p.blades.map((x) => x.to)]).sort();
+    expect(names(under)).toEqual(names(tall));
+  });
+
+  it('do not stand in each other or in the warden', () => {
+    const at = [...under, ...islands];
+    under.forEach((p, i) =>
+      at.forEach((q, j) => {
+        if (i !== j) expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeGreaterThan(1.2);
+      }),
+    );
+  });
+
+  it('share the boards out blades first', () => {
+    const plate = (name: string) => ({ name, h: 0 });
+    const blade = (to: string) => ({ to, h: 0 });
+    const out = lowPosts([plate('A'), plate('B')], [blade('1'), blade('2'), blade('3'), blade('4')]);
+    expect(out.map((p) => [p.blades.map((b) => b.to), p.plates.map((x) => x.name)])).toEqual([
+      [['1', '2', '3'], []],
+      [['4'], ['A', 'B']],
+    ]);
   });
 });

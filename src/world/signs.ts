@@ -12,6 +12,8 @@ import type { Zone, ZoneJunction } from './zone';
 export const MAX_BLADES = 3;
 /** The post stands at least this far outside the road edge. */
 const KERB_CLEAR = 0.8;
+/** Boards on a post under a flyover, so its top stays below the deck (4.5 m clear; three boards reach 4.2 m). */
+const DECK_BOARDS = 3;
 
 export interface SignPlate {
   name: string;
@@ -65,10 +67,22 @@ function widestGapAngles(j: ZoneJunction): number[] {
   return gaps.sort((a, b) => b.size - a.size).map((g) => g.mid % 360);
 }
 
+/** The same boards on more, shorter posts, for a roundabout under a flyover. */
+export function lowPosts(plates: SignPlate[], blades: SignBlade[]): Pick<SignPost, 'plates' | 'blades'>[] {
+  const out: Pick<SignPost, 'plates' | 'blades'>[] = [];
+  for (let k = 0; k < blades.length + plates.length; k += DECK_BOARDS)
+    out.push({
+      blades: blades.slice(k, k + DECK_BOARDS),
+      plates: plates.slice(Math.max(0, k - blades.length), Math.max(0, k + DECK_BOARDS - blades.length)),
+    });
+  return out;
+}
+
 /**
  * Places a post for every junction that `only` accepts (a tile passes its own junctions, Map C2a). `blocked` says
  * whether a spot is inside a building or by a tree; kiosks keep clear of junction corners (props.ts).
- * Roundabouts carry their posts on the island, either side of the warden in the middle.
+ * Roundabouts carry their posts on the island, either side of the warden in the middle. `underDeck` says whether
+ * a flyover is overhead: corner posts keep out from under it, and posts on an island below one are short.
  */
 export function placeSignPosts(
   zone: Pick<Zone, 'roundabouts' | 'junctions'>,
@@ -76,9 +90,11 @@ export function placeSignPosts(
   islands: Island[],
   blocked: (x: number, y: number) => boolean,
   only: (j: ZoneJunction) => boolean = () => true,
+  underDeck: (x: number, y: number) => boolean = () => false,
 ): SignPost[] {
   const posts: SignPost[] = [];
-  const clear = (x: number, y: number) => roads.nearest(x, y).dist > KERB_CLEAR && !blocked(x, y);
+  const clear = (x: number, y: number) =>
+    roads.nearest(x, y).dist > KERB_CLEAR && !blocked(x, y) && !underDeck(x, y);
 
   for (const j of zone.junctions) {
     if (!only(j)) continue;
@@ -92,9 +108,17 @@ export function placeSignPosts(
       const more = pickBlades(j.exits.filter((e) => e.to && !blades.some((b) => b.to === e.to)));
       const a = rad(widestGapAngles(j)[0]!);
       const off = island.island * 0.6;
-      posts.push({ x: rb.x + Math.cos(a) * off, y: rb.y + Math.sin(a) * off, plates, blades });
-      if (more.length)
-        posts.push({ x: rb.x - Math.cos(a) * off, y: rb.y - Math.sin(a) * off, plates: [], blades: more });
+      const at = (turn: number) => ({
+        x: rb.x + Math.cos(a + turn) * off,
+        y: rb.y + Math.sin(a + turn) * off,
+      });
+      if (underDeck(at(0).x, at(0).y) || underDeck(at(Math.PI).x, at(Math.PI).y)) {
+        const low = lowPosts(plates, [...blades, ...more]);
+        low.forEach((p, k) => posts.push({ ...at((k * 2 * Math.PI) / low.length), ...p }));
+        continue;
+      }
+      posts.push({ ...at(0), plates, blades });
+      if (more.length) posts.push({ ...at(Math.PI), plates: [], blades: more });
       continue;
     }
     // Ordinary junction: walk out along each gap's middle until the spot is off the road and clear.

@@ -643,6 +643,10 @@ const GATE_HALF = 0.14;
 /** Shop fronts: rolling shutters up to this height, then a signboard. */
 const SHUTTER_TOP = 2.45;
 const SIGN_TOP = 3.0;
+/** On a slope the shutters reach this far below the floor at most; under that the plinth shows. */
+const SHOP_DROP = 1.2;
+/** The window texture's window, in metres above its floor. */
+const WINDOW: [number, number] = [1.0, 2.0];
 
 /** Something's place as a whole number, so its look doesn't depend on which tile or list it came in. */
 function spot(x: number, y: number): number {
@@ -680,9 +684,10 @@ function windowTexture(floorH: number): THREE.CanvasTexture {
   const g = c.getContext('2d')!;
   g.fillStyle = '#FFFFFF';
   g.fillRect(0, 0, 64, 64);
-  // Window from 1.0 m to 2.0 m above the floor; the canvas runs top down, the storey bottom up.
+  // The canvas runs top down, the storey bottom up.
   g.fillStyle = '#5E636B';
-  g.fillRect(14, Math.round((1 - 2.0 / floorH) * 64), 36, Math.round((1.0 / floorH) * 64));
+  const [low, high] = WINDOW;
+  g.fillRect(14, Math.round((1 - high / floorH) * 64), 36, Math.round(((high - low) / floorH) * 64));
   return repeating(c);
 }
 
@@ -727,14 +732,15 @@ function quad(
   yb: [number, number],
   low: THREE.Color,
   high: THREE.Color,
-  uv: [number, number, number, number] | null,
+  uv: [number, number, number, number, number?] | null,
 ): void {
   t.p.push(a[0], ya[0], -a[1], b[0], yb[0], -b[1], b[0], yb[1], -b[1]);
   t.p.push(a[0], ya[0], -a[1], b[0], yb[1], -b[1], a[0], ya[1], -a[1]);
   for (const c of [low, low, high, low, high, high]) t.c.push(c.r, c.g, c.b);
   if (uv) {
-    const [u0, v0, u1, v1] = uv;
-    t.uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
+    // The bottom may slope with the ground: `v0b` is its texture height at b.
+    const [u0, v0, u1, v1, v0b = v0] = uv;
+    t.uv.push(u0, v0, u1, v0b, u1, v1, u0, v0, u1, v1, u0, v1);
   } else for (let k = 0; k < 6; k++) t.uv.push(PLAIN_U, PLAIN_V);
 }
 
@@ -815,8 +821,25 @@ export function buildBuildings(
   const dusty = (c: THREE.Color, k: number) => c.clone().lerp(DUST, k);
 
   /**
-   * Walls of a footprint from `base` - 0.3 (into the ground) up to `top`, windows painted on. `topV` pins
-   * the window pattern at the top instead, so a parapet stays below the next storey's windows.
+   * Where the wall from a to b meets the ground: its bottom at each end, a little into the ground. Lower where
+   * the ground dips between the two.
+   */
+  const footOf = (a: Pt, b: Pt): [number, number] => {
+    const ga = ground(a[0], a[1]);
+    const gb = ground(b[0], b[1]);
+    const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 5);
+    let dip = 0;
+    for (let k = 1; k < n; k++) {
+      const t = k / n;
+      dip = Math.max(dip, ga + (gb - ga) * t - ground(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t));
+    }
+    return [ga - dip - 0.3, gb - dip - 0.3];
+  };
+
+  /**
+   * Walls of a footprint from the ground up to `top`, windows painted on from the floor (`base`) up. Below the
+   * floor, on a slope, is a plain plinth. `topV` pins the window pattern at the top instead, so a parapet stays
+   * below the next storey's windows.
    */
   const walls = (
     t: Chunk,
@@ -830,21 +853,40 @@ export function buildBuildings(
     const n = p.length / 2;
     const low = dusty(wall, 0.3);
     const v1 = topV ?? (top - base) / floorH;
-    const v0 = v1 - (top - base + 0.3) / floorH;
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
       const a: Pt = [p[2 * i]!, p[2 * i + 1]!];
       const b: Pt = [p[2 * j]!, p[2 * j + 1]!];
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       const u = Math.max(1, Math.round(len / BAY));
-      const uv: [number, number, number, number] | null = windows && len > 2.6 ? [0, v0, u, v1] : null;
-      quad(t, a, b, [base - 0.3, top], [base - 0.3, top], low, wall, uv);
+      const [fa, fb] = footOf(a, b);
+      if (!windows || len <= 2.6) {
+        quad(t, a, b, [fa, top], [fb, top], low, wall, null);
+        continue;
+      }
+      const v = (y: number) => v1 - (top - y) / floorH;
+      // The pattern is plain for a little way below the floor, so a small drop needs no plinth of its own.
+      const deep = v(Math.min(fa, fb) + 0.3) < WINDOW[1] / floorH - 1;
+      const la = deep ? base : fa;
+      const lb = deep ? base : fb;
+      quad(t, a, b, [la, top], [lb, top], deep ? wall : low, wall, [0, v(la), u, v1, v(lb)]);
+      if (deep) quad(t, a, b, [Math.min(fa, base), base], [Math.min(fb, base), base], low, low, null);
     }
   };
-  /** On a slope a building stands on its lowest corner; the uphill side goes into the ground. */
+  /**
+   * The ground floor's height: the highest ground round the footprint, so on a slope no side sinks into the
+   * hill. The walls carry on down to the ground on the low side.
+   */
   const baseOf = (p: number[]) => {
-    let base = Infinity;
-    for (let i = 0; i < p.length; i += 2) base = Math.min(base, ground(p[i]!, p[i + 1]!));
+    let base = -Infinity;
+    const n = p.length / 2;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const [ax, ay, bx, by] = [p[2 * i]!, p[2 * i + 1]!, p[2 * j]!, p[2 * j + 1]!];
+      const parts = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 5));
+      for (let k = 0; k < parts; k++)
+        base = Math.max(base, ground(ax + ((bx - ax) * k) / parts, ay + ((by - ay) * k) / parts));
+    }
     return base;
   };
 
@@ -900,11 +942,15 @@ export function buildBuildings(
       for (let i = 0; i < n && i < 31; i++) {
         if (!(mask & (1 << i))) continue;
         const j = (i + 1) % n;
+        const a: Pt = [p[2 * i]!, p[2 * i + 1]!];
+        const b: Pt = [p[2 * j]!, p[2 * j + 1]!];
+        const [fa, fb] = footOf(a, b);
         shopFront(
           chunk(shops, CH * 2, p[0]!, p[1]!),
-          [p[2 * i]!, p[2 * i + 1]!],
-          [p[2 * j]!, p[2 * j + 1]!],
+          a,
+          b,
           base,
+          [Math.max(fa, base - SHOP_DROP), Math.max(fb, base - SHOP_DROP)],
           hash(id, i),
         );
       }
@@ -988,8 +1034,11 @@ export function buildBuildings(
   ];
 }
 
-/** Rolling shutters (some open, dark inside) and a signboard across a wall that faces a main road. */
-function shopFront(t: Chunk, a: Pt, b: Pt, base: number, seed: number): void {
+/**
+ * Rolling shutters (some open, dark inside) and a signboard across a wall that faces a main road. The shutters
+ * reach down to `foot`, the ground at each end, or the top of a high plinth.
+ */
+function shopFront(t: Chunk, a: Pt, b: Pt, base: number, foot: [number, number], seed: number): void {
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
   // Outward is to the right of a -> b on a counter-clockwise footprint.
   const ox = (b[1] - a[1]) / len;
@@ -1002,8 +1051,8 @@ function shopFront(t: Chunk, a: Pt, b: Pt, base: number, seed: number): void {
     t,
     out(a, 0.05),
     out(b, 0.05),
-    [base - 0.3, base + SHUTTER_TOP],
-    [base - 0.3, base + SHUTTER_TOP],
+    [foot[0], base + SHUTTER_TOP],
+    [foot[1], base + SHUTTER_TOP],
     shutter,
     shutter,
     [0, 0, bays, 0.86],

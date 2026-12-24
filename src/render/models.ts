@@ -166,8 +166,11 @@ export interface WardenModel {
 
 const UMBRELLAS = ['#1F6B45', '#C0392B', '#2F5D8A'];
 
-/** A warden on a podium under an umbrella, with a raisable arm and a STOP/GO sign above. */
-export function wardenModel(index: number, stop: THREE.Texture, go: THREE.Texture): WardenModel {
+/**
+ * A warden on a podium under an umbrella, with a raisable arm and a STOP/GO sign above. `low` is for one under a
+ * flyover: the sign is smaller and beside them, so it stays below the deck.
+ */
+export function wardenModel(index: number, stop: THREE.Texture, go: THREE.Texture, low = false): WardenModel {
   const group = new THREE.Group();
   const podium = new THREE.Mesh(
     new THREE.CylinderGeometry(0.6, 0.7, 0.4, 14),
@@ -196,8 +199,9 @@ export function wardenModel(index: number, stop: THREE.Texture, go: THREE.Textur
   );
   pole.position.set(-0.45, 2.1, 0);
   const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: go, fog: false }));
-  sign.scale.set(2.4, 2.4, 1);
-  sign.position.y = 4.9;
+  sign.scale.setScalar(low ? 1.7 : 2.4);
+  if (low) sign.position.set(0, 2.7, -2.2);
+  else sign.position.y = 4.9;
   sign.userData.textures = { stop, go };
   group.add(podium, body, arm, umbrella, pole, sign);
   group.position.y = 0.42;

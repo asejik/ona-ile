@@ -2016,6 +2016,24 @@ def main(src, dst, overrides_path=None):
         k = (hw2 + TRIM_GAP) / d
         return (qx + (x - qx) * k, qy + (y - qy) * k), True
 
+    def crosses_road(pts):
+        """A wall can lie across a road with every corner off it (a long building, or a moved road): the road
+        crosses the wall, or one of its points comes within half its width of it."""
+        x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+        y0, y1 = min(p[1] for p in pts), max(p[1] for p in pts)
+        for gx in range(int(x0 // CELL), int(x1 // CELL) + 1):
+            for gy in range(int(y0 // CELL), int(y1 // CELL) + 1):
+                for a, b, hw2 in grid.get((gx, gy), ()):
+                    if (max(a[0], b[0]) < x0 - hw2 or min(a[0], b[0]) > x1 + hw2
+                            or max(a[1], b[1]) < y0 - hw2 or min(a[1], b[1]) > y1 + hw2):
+                        continue
+                    for i in range(len(pts)):
+                        c, d = pts[i - 1], pts[i]
+                        if (_cross_t(a, b, c, d) is not None or seg_dist(a[0], a[1], c, d) < hw2
+                                or seg_dist(b[0], b[1], c, d) < hw2):
+                            return True
+        return False
+
     def add_building(pts, levels):
         nonlocal dropped
         area = 0.5 * sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
@@ -2026,7 +2044,7 @@ def main(src, dst, overrides_path=None):
             pts.reverse()  # store counter-clockwise
         cx = sum(p[0] for p in pts) / len(pts)
         cy = sum(p[1] for p in pts) / len(pts)
-        if road_dist(cx, cy) < 1.0 or any(road_dist(p[0], p[1]) < 0.3 for p in pts):
+        if road_dist(cx, cy) < 1.0 or any(road_dist(p[0], p[1]) < 0.3 for p in pts) or crosses_road(pts):
             dropped += 1
             return
         flat = []

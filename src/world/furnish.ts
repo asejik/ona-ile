@@ -4,6 +4,7 @@
  * so a tile is furnished the same way whichever order the tiles load in.
  */
 import type { Obstacles } from './collision';
+import type { Flyovers } from './flyovers';
 import { circlePolygon, placeKiosks, realTrees, type Island, type Kiosk, type Tree } from './props';
 import type { RoadNetwork } from './roads';
 import { placeSignPosts, type SignPost } from './signs';
@@ -22,6 +23,7 @@ export interface FurnishContext {
   zone: Zone;
   roads: RoadNetwork;
   islands: Island[];
+  fly: Flyovers;
   /** Footprints, walls, canopies and stalls of the loaded tiles, plus the roundabout islands. Never props. */
   solid: Obstacles;
   size: number;
@@ -33,9 +35,13 @@ export interface FurnishContext {
 const FORECOURT_MARGIN = 6;
 /** A sign post keeps this far from a tree trunk. */
 const POST_TREE_CLEAR = 1.1;
+/** Clear of a flyover overhead by this much: a sign's boards, a tree's crown, a kiosk's walls. */
+const POST_DECK_CLEAR = 2.5;
+const TREE_DECK_CLEAR = 2.5;
+const KIOSK_DECK_CLEAR = 1.5;
 
 export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, row: number): Furnished {
-  const { zone, roads, islands, solid, size } = ctx;
+  const { zone, roads, islands, fly, solid, size } = ctx;
   const region = { x0: col * size, y0: row * size, x1: (col + 1) * size, y1: (row + 1) * size };
   // Trunks from this tile and its neighbours, for the props near its edges.
   const trunks: [number, number, number][] = [];
@@ -60,7 +66,7 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
     for (let dr = -1; dr <= 1; dr++) junctions.push(...(ctx.area(col + dc, row + dr)?.junctions ?? []));
   const kiosks = placeKiosks(
     roads,
-    (x, y) => solid.collide(x, y, 1.5).hit || onForecourt(x, y),
+    (x, y) => solid.collide(x, y, 1.5).hit || onForecourt(x, y) || fly.over(x, y, KIOSK_DECK_CLEAR),
     region,
     junctions,
     trunks,
@@ -70,8 +76,10 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
     roads,
     islands,
     (x, y) => solid.collide(x, y, 0.6).hit || nearTree(x, y, POST_TREE_CLEAR),
+    undefined,
+    (x, y) => fly.over(x, y, POST_DECK_CLEAR),
   );
-  const trees = realTrees(area, (x, y) => solid.collide(x, y, 0.8).hit);
+  const trees = realTrees(area, (x, y) => solid.collide(x, y, 0.8).hit || fly.over(x, y, TREE_DECK_CLEAR));
   return {
     area,
     kiosks,
