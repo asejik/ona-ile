@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { startGame } from './play';
+import { cityZone, startGame } from './play';
 
 // Game logic is the same at any screen size, and the 3D game is slow to test without a GPU: desktop only.
 test.skip(({ isMobile }) => isMobile, 'covered by the desktop project');
@@ -14,29 +14,22 @@ test('potholes are visible on the road, slow the keke and wear it a little (REAL
 
   // A deep pothole, and the direction of the road it lies on (from the zone file's nearest segment).
   const [hx, hy] = holes.find((h) => h[3] === 1)!;
-  const heading = await page.evaluate(
-    async ([x, y]) => {
-      const zone = await (await fetch('./zones/zone1-post-office.json')).json();
-      let best = Infinity;
-      let h = 0;
-      for (const r of zone.roads as { p: number[] }[]) {
-        for (let k = 1; k < r.p.length; k++) {
-          const [ax, ay] = zone.nodes[r.p[k - 1]!] as [number, number];
-          const [bx, by] = zone.nodes[r.p[k]!] as [number, number];
-          const ex = bx - ax;
-          const ey = by - ay;
-          const t = Math.max(0, Math.min(1, ((x! - ax) * ex + (y! - ay) * ey) / (ex * ex + ey * ey)));
-          const d = Math.hypot(x! - (ax + t * ex), y! - (ay + t * ey));
-          if (d < best) {
-            best = d;
-            h = Math.atan2(ey, ex);
-          }
-        }
+  const zone = cityZone();
+  let best = Infinity;
+  let heading = 0;
+  for (const r of zone.roads)
+    for (let k = 1; k < r.p.length; k++) {
+      const [ax, ay] = zone.nodes[r.p[k - 1]!]!;
+      const [bx, by] = zone.nodes[r.p[k]!]!;
+      const ex = bx - ax;
+      const ey = by - ay;
+      const t = Math.max(0, Math.min(1, ((hx - ax) * ex + (hy - ay) * ey) / (ex * ex + ey * ey || 1)));
+      const d = Math.hypot(hx - (ax + t * ex), hy - (ay + t * ey));
+      if (d < best) {
+        best = d;
+        heading = Math.atan2(ey, ex);
       }
-      return h;
-    },
-    [hx, hy],
-  );
+    }
 
   // Look at it from 14 m back along the road, for the screenshot.
   await page.evaluate(

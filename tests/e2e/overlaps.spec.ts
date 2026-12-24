@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { startGame } from './play';
+import { cityZone, startGame } from './play';
 
 test.setTimeout(180_000);
 
@@ -49,10 +49,7 @@ test('the photo button is clear of the damage card, the driving buttons and the 
 }) => {
   if (isMobile) await page.setViewportSize({ width: 360, height: 740 });
   await startGame(page);
-  const place = await page.evaluate(async () => {
-    const zone = await (await fetch('./zones/zone1-post-office.json')).json();
-    return zone.notebook[0] as { x: number; y: number };
-  });
+  const place = cityZone().notebook[0]!;
   await page.evaluate(([x, y]) => window.__ona.game!.teleport(x! + 5, y!), [place.x, place.y]);
   // The first frame at a new place can take seconds with software WebGL (CI).
   await expect(page.locator('#photoBtn')).toBeVisible({ timeout: 20_000 });

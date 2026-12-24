@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { closeCards, startGame } from './play';
+import { cityZone, closeCards, startGame } from './play';
 
 // The ride loop works the same at any screen size; WebGL is slow here, so run it once.
 test.skip(({ isMobile }) => isMobile, 'covered by the desktop project');
@@ -58,10 +58,7 @@ test('a full ride: find a passenger nearby, pick up at the kerb, deliver, get pa
 
 test("a notebook photo restores a page of Baba's notebook (CORE-3)", async ({ page }) => {
   await startGame(page);
-  const place = await page.evaluate(async () => {
-    const zone = await (await fetch('./zones/zone1-post-office.json')).json();
-    return zone.notebook[0] as { x: number; y: number; name: string };
-  });
+  const place = cityZone().notebook[0]!;
   await page.evaluate(([x, y]) => window.__ona.game!.teleport(x! + 5, y!), [place.x, place.y]);
   const photo = page.locator('#photoBtn');
   // The first frame at a new place can take seconds with software WebGL (CI).

@@ -53,9 +53,8 @@ import {
 } from './render/world';
 import { buildSignPosts } from './render/signs';
 
-/** Map C2b: the whole city with `?city` in the address, until C3 makes it the default. */
-const CITY = new URLSearchParams(location.search).has('city');
-const ZONE_URL = `${import.meta.env.BASE_URL}zones/${CITY ? 'ilorin' : 'zone1-post-office'}.json`;
+/** Map C3c: the whole city. (It used to need `?city` in the address; old links still open the same game.) */
+const ZONE_URL = `${import.meta.env.BASE_URL}zones/ilorin.json`;
 const CONFIG_URL = configUrl(import.meta.env.BASE_URL);
 
 /** Read-only handle for tests and debugging. Holds no personal data. */
@@ -349,15 +348,9 @@ async function boot(): Promise<void> {
   await streamer.ensure([start], tiles.size);
   if (!zone.places) await streamer.ensure(zone.spots, STORY_REACH);
   const wardens = createWardens(islands);
-  // Map C2b: in the city, traffic stays around the keke; what falls behind comes back just beyond the fog.
-  const ring = CITY ? new TrafficRing(zone.nodes, roads, quality.fogFar + 20, quality.fogFar + 220) : null;
-  const npcs = createTraffic(
-    roads,
-    zone.nodes,
-    rand,
-    quality.traffic,
-    ring ? { ring, x: start.x, y: start.y } : undefined,
-  );
+  // Map C2b: traffic stays around the keke; what falls behind comes back just beyond the fog.
+  const ring = new TrafficRing(zone.nodes, roads, quality.fogFar + 20, quality.fogFar + 220);
+  const npcs = createTraffic(roads, zone.nodes, rand, quality.traffic, { ring, x: start.x, y: start.y });
   const { spots, workshop, challenges } = zone.places
     ? readPlaces(zone.places, roads)
     : findPlaces(zone, roads, CHALLENGES, (x, y, r) => collide(x, y, r).hit);
@@ -432,13 +425,6 @@ async function boot(): Promise<void> {
       });
     return marks;
   };
-  // Map C2b: the city's full map is named for it (zone 1 keeps the prologue's place names).
-  if (CITY) {
-    $('fullmapName').textContent = zone.title;
-    fullMapEl
-      .querySelector('canvas')
-      ?.setAttribute('aria-label', `Map of ${zone.title} with road names, places and markers`);
-  }
   const fullMap = createFullMap(fullMapEl, {
     zone,
     islands,

@@ -5,7 +5,7 @@ import { roundaboutIslands } from '../../src/world/props';
 import { RoadNetwork } from '../../src/world/roads';
 import { TileStreamer, tileDistance, tileKey, tilesNear } from '../../src/world/tiles';
 import { parseZone, type ZoneArea } from '../../src/world/zone';
-import zoneJson from '../../public/zones/zone1-post-office.json?raw';
+import zoneJson from '../fixtures/zones/zone1-post-office.json?raw';
 import { realTiles, realZone } from './fixtures';
 
 const index = parseZone(JSON.parse(zoneJson));

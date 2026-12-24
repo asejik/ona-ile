@@ -39,13 +39,13 @@ jobs:
           diff <(tr -d '\r' < "$RUNNER_TEMP/zone1.js") <(tr -d '\r' < baba-keke/zone1.js) > /dev/null \
             || { echo "zone1.js differs from what build_zone.py produces. Regenerate it, don't hand-edit."; exit 1; }
           echo "zone1.js matches the pipeline output."
-      - name: Rebuild the game's zone JSON and compare
+      - name: Rebuild zone 1 (the tests' data) and compare
         run: |
           python -I tools/build_zone.py data/osm/zone1-post-office_2026-11-07.json "$RUNNER_TEMP/zone1.json" content/zones/zone1-post-office.overrides.json
-          cmp "$RUNNER_TEMP/zone1.json" public/zones/zone1-post-office.json \
-            || { echo "public/zones/zone1-post-office.json differs from the pipeline output. Run npm run zone, don't hand-edit."; exit 1; }
-          diff -r "$RUNNER_TEMP/zone1" public/zones/zone1-post-office > /dev/null \
-            || { echo "The tiles in public/zones/zone1-post-office/ differ from the pipeline output. Run npm run zone, don't hand-edit."; exit 1; }
+          cmp "$RUNNER_TEMP/zone1.json" tests/fixtures/zones/zone1-post-office.json \
+            || { echo "tests/fixtures/zones/zone1-post-office.json differs from the pipeline output. Run npm run zone, don't hand-edit."; exit 1; }
+          diff -r "$RUNNER_TEMP/zone1" tests/fixtures/zones/zone1-post-office > /dev/null \
+            || { echo "The tiles in tests/fixtures/zones/zone1-post-office/ differ from the pipeline output. Run npm run zone, don't hand-edit."; exit 1; }
           echo "zone1-post-office.json and its tiles match the pipeline output."
 
   city:

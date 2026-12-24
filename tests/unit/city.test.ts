@@ -15,7 +15,7 @@ import { parseArea, parseZone } from '../../src/world/zone';
 import { realZone } from './fixtures';
 
 // Map C2b: the city zone `ilorin`, built by tools/build_zone.py from the city's OSM extract plus zone 1's. The
-// game loads it only with ?city (C2b-2); these checks keep the data sound until then.
+// game loads it for everyone since Map C3c.
 const DIR = 'public/zones';
 const indexText = readFileSync(`${DIR}/ilorin.json`, 'utf8');
 const city = parseZone(JSON.parse(indexText));

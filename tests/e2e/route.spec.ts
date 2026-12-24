@@ -60,6 +60,8 @@ test('the maps show the way to the nearest passenger, then to the drop-off (R5)'
       { timeout: 10_000 },
     )
     .toBeLessThan(15);
+  // The tracker is redrawn a moment after the route changes.
+  await expect(page.locator('#tracker [data-line="ride"]')).toContainText(`to ${trip.to}`);
   const toDrop = (await route(page))!;
   const metres = Number(
     (await page.locator('#tracker [data-line="ride"]').textContent())!
