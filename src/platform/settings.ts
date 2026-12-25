@@ -77,7 +77,7 @@ export const QUALITY: Record<
     antialias: boolean;
   }
 > = {
-  low: { trees: 520, traffic: 10, shadowMap: 1024, maxPixelRatio: 1.5, fogFar: 300, antialias: false },
-  medium: { trees: 700, traffic: 13, shadowMap: 1024, maxPixelRatio: 1.75, fogFar: 360, antialias: false },
-  high: { trees: 900, traffic: 16, shadowMap: 2048, maxPixelRatio: 2, fogFar: 420, antialias: true },
+  low: { trees: 520, traffic: 30, shadowMap: 1024, maxPixelRatio: 1.5, fogFar: 300, antialias: false },
+  medium: { trees: 700, traffic: 45, shadowMap: 1024, maxPixelRatio: 1.75, fogFar: 360, antialias: false },
+  high: { trees: 900, traffic: 60, shadowMap: 2048, maxPixelRatio: 2, fogFar: 420, antialias: true },
 };
