@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { QUALITY } from '../../src/platform/settings';
 import {
+  KINDS,
   createTraffic,
   keepTrafficNear,
+  pickKind,
   pushOutOfTraffic,
   stepTraffic,
   TrafficRing,
   type Npc,
+  type NpcKind,
 } from '../../src/sim/traffic';
 import {
   CYCLE_S,
@@ -93,6 +97,7 @@ describe('traffic', () => {
       v: 5,
       vmax: 5,
       r: 2,
+      reach: 0,
       x: -40,
       y: 0,
       h: 0,
@@ -120,6 +125,7 @@ describe('traffic', () => {
       v: 8,
       vmax: 8,
       r: 2,
+      reach: 0,
       x: -40,
       y: -2.5,
       h: 0,
@@ -147,6 +153,7 @@ describe('traffic', () => {
       v: 8,
       vmax: 8,
       r: 2,
+      reach: 0,
       x: -22,
       y: -2.5,
       h: 0,
@@ -169,7 +176,7 @@ describe('traffic', () => {
 
 describe('pushOutOfTraffic', () => {
   it('pushes the keke out of a car and reports the impact', () => {
-    const car = { x: 0, y: 0, r: 2, v: 4, level: 0 } as Npc;
+    const car = { x: 0, y: 0, h: 0, r: 2, reach: 0, v: 4, level: 0 } as Npc;
     const pos = { x: 1, y: 0 };
     expect(pushOutOfTraffic(pos, 1.15, 6, [car])).toBe(8);
     expect(pos.x).toBeCloseTo(3.15);
@@ -177,8 +184,127 @@ describe('pushOutOfTraffic', () => {
 
   it('does nothing when clear', () => {
     const pos = { x: 10, y: 0 };
-    expect(pushOutOfTraffic(pos, 1.15, 6, [{ x: 0, y: 0, r: 2, v: 0 } as Npc])).toBe(0);
+    expect(
+      pushOutOfTraffic(pos, 1.15, 6, [{ x: 0, y: 0, h: 0, r: 2, reach: 0, v: 0, level: 0 } as Npc]),
+    ).toBe(0);
     expect(pos.x).toBe(10);
+  });
+
+  it('fits each vehicle: a bus is hit all along its length, but no wider than it is (REAL-2)', () => {
+    const at = (kind: NpcKind, h = 0) =>
+      ({ x: 0, y: 0, h, ...KINDS[kind], v: 0, level: 0 }) as unknown as Npc;
+    const hit = (n: Npc, x: number, y: number) => pushOutOfTraffic({ x, y }, 1.15, 5, [n]) > 0;
+    expect(hit(at('bus'), -4.2, 0)).toBe(true);
+    expect(hit(at('bus'), 0, 2.5)).toBe(false);
+    // Turned to face north, the same bus is long the other way.
+    expect(hit(at('bus', Math.PI / 2), 0, -4.2)).toBe(true);
+    expect(hit(at('bus', Math.PI / 2), 2.5, 0)).toBe(false);
+    // An okada is thin: the keke squeezes past where a car would be hit.
+    expect(hit(at('okada'), 0, 1.8)).toBe(false);
+    expect(hit(at('car'), 0, 1.8)).toBe(true);
+    // Pushed out sideways, not along the bus.
+    const pos = { x: 1.5, y: 1 };
+    pushOutOfTraffic(pos, 1.15, 5, [at('bus')]);
+    expect(pos.x).toBeCloseTo(1.5);
+    expect(pos.y).toBeCloseTo(KINDS.bus.r + 1.15);
+  });
+});
+
+describe('a busy street (REAL-2)', () => {
+  const zone = realZone();
+  const roads = new RoadNetwork(zone);
+
+  it('mixes kekes, cars, okadas and buses by their shares', () => {
+    const shares = Object.values(KINDS).map((k) => k.share);
+    expect(shares.reduce((a, b) => a + b)).toBeCloseTo(1);
+    const count: Record<NpcKind, number> = { keke: 0, car: 0, okada: 0, bus: 0 };
+    for (let i = 0; i < 1000; i++) count[pickKind(i / 1000)]++;
+    for (const kind of Object.keys(KINDS) as NpcKind[])
+      expect(count[kind] / 1000).toBeCloseTo(KINDS[kind].share, 1);
+    const kinds = new Set(createTraffic(roads, zone.nodes, seededRandom(1), 60).map((n) => n.kind));
+    expect(kinds.size).toBe(4);
+  });
+
+  it('a vehicle brought back keeps its footprint with its kind', () => {
+    const ring = new TrafficRing(zone.nodes, roads, 300, 400);
+    const rand = seededRandom(5);
+    const npcs = createTraffic(roads, zone.nodes, rand, 30, { ring, x: 0, y: 0 });
+    keepTrafficNear(npcs, ring, roads, zone.nodes, { x: 1000, y: 0 }, rand);
+    for (const n of npcs) expect([n.r, n.reach]).toEqual([KINDS[n.kind].r, KINDS[n.kind].reach]);
+  });
+
+  it('comes back on the main roads ahead of a moving keke, out of sight', () => {
+    const ring = new TrafficRing(zone.nodes, roads, 320, 420);
+    // Driving north from south of the Post Office Roundabout, with vehicles left 200 m behind.
+    const keke = { x: 341, y: -100, h: Math.PI / 2, v: 10 };
+    const behind = () => {
+      const npcs = createTraffic(roads, zone.nodes, seededRandom(6), 200, { ring, x: keke.x, y: keke.y });
+      for (const n of npcs) Object.assign(n, { x: keke.x, y: keke.y - 200 });
+      return npcs;
+    };
+    const moved = behind();
+    keepTrafficNear(moved, ring, roads, zone.nodes, keke, seededRandom(7));
+    for (const n of moved) expect(Math.hypot(n.x - keke.x, n.y - keke.y)).toBeGreaterThanOrEqual(320);
+    const share = (ok: (n: Npc) => boolean) => moved.filter(ok).length / moved.length;
+    expect(share((n) => n.y > keke.y)).toBeGreaterThan(0.7);
+    expect(share((n) => roads.nodeWidth[n.a]! >= 8)).toBeGreaterThan(0.7);
+    // Standing still the driver may turn round, so what is still near stays where it is.
+    const left = behind();
+    keepTrafficNear(left, ring, roads, zone.nodes, { ...keke, v: 0 }, seededRandom(7));
+    expect(left).toEqual(behind());
+  });
+
+  it('stops behind whatever is in front, long or short, even at full speed', () => {
+    const tiny = tinyZone();
+    const tinyRoads = new RoadNetwork(tiny);
+    const make = (kind: NpcKind, x: number, v: number): Npc => ({
+      ...{ kind, colour: 0, a: 0, b: 1, len: 50, w: 10, t: x + 50, v, vmax: 8 },
+      ...{
+        r: KINDS[kind].r,
+        reach: KINDS[kind].reach,
+        x,
+        y: -2.5,
+        h: 0,
+        stuck: 0,
+        ghost: 0,
+        level: 0 as const,
+      },
+    });
+    const gapBehind = (kind: NpcKind) => {
+      const back = make('car', -45, KINDS.car.vmax);
+      back.vmax = KINDS.car.vmax;
+      const front = make(kind, -20, 0);
+      front.vmax = 0;
+      // Under the 7 s after which a stopped vehicle slips through.
+      for (let i = 0; i < 30 * 5; i++)
+        stepTraffic([back, front], tinyRoads, tiny.nodes, { x: 1e6, y: 1e6 }, [], 1 / 30, () => 0.5);
+      expect(back.v).toBe(0);
+      return front.x - back.x - KINDS[kind].reach - KINDS[kind].r - KINDS.car.reach - KINDS.car.r;
+    };
+    // Room left between the bumpers, whatever is in front.
+    for (const kind of ['bus', 'okada', 'car'] as const) expect(gapBehind(kind)).toBeGreaterThan(0.3);
+  });
+
+  it('keeps moving with the most traffic the game puts out, past the wardens', () => {
+    const ring = new TrafficRing(zone.nodes, roads, 440, 540);
+    // Around the Post Office Roundabout, for two minutes.
+    const { x, y } = zone.roundabouts.find((b) => b.name === 'Post Office Roundabout')!;
+    const rand = seededRandom(8);
+    const npcs = createTraffic(roads, zone.nodes, rand, QUALITY.high.traffic, { ring, x, y });
+    const wardens = createWardens(roundaboutIslands(zone));
+    let near = 0;
+    let still = 0;
+    for (let i = 0; i < 30 * 120; i++) {
+      stepWardens(wardens, 1 / 30);
+      stepTraffic(npcs, roads, zone.nodes, { x: 1e6, y: 1e6 }, wardens, 1 / 30, rand);
+      keepTrafficNear(npcs, ring, roads, zone.nodes, { x, y }, rand);
+      if (i < 300 || i % 15) continue;
+      const here = npcs.filter((n) => Math.hypot(n.x - x, n.y - y) < 200);
+      near += here.length;
+      still += here.filter((n) => n.v < 0.5).length;
+    }
+    expect(near).toBeGreaterThan(0);
+    expect(still / near).toBeLessThan(0.15);
   });
 });
 

@@ -1,5 +1,5 @@
 /**
- * NPC traffic (cars and kekes), ported from prototype v0.1. Pure logic: no Three.js.
+ * NPC traffic (kekes, cars, okadas and buses: REAL-2), ported from prototype v0.1. Pure logic: no Three.js.
  * Vehicles follow the road graph, keep to the right, respect one-way roads where they can,
  * slow for whatever is ahead, and stop at a warden's STOP signal.
  */
@@ -7,7 +7,29 @@ import type { RoadNetwork } from '../world/roads';
 import type { Vec2 } from '../world/zone';
 import type { Warden } from './wardens';
 
-export type NpcKind = 'car' | 'keke';
+export type NpcKind = 'keke' | 'car' | 'okada' | 'bus';
+
+/**
+ * Each kind's share of the traffic, speeds (m/s) and footprint: a capsule of radius `r` whose middle line reaches
+ * `reach` metres ahead of and behind the vehicle's centre.
+ */
+export const KINDS: Record<NpcKind, { share: number; vmin: number; vmax: number; r: number; reach: number }> =
+  {
+    keke: { share: 0.4, vmin: 6.5, vmax: 8.5, r: 0.8, reach: 0.6 },
+    car: { share: 0.32, vmin: 8, vmax: 11, r: 0.95, reach: 1.1 },
+    okada: { share: 0.18, vmin: 8, vmax: 11.5, r: 0.45, reach: 0.6 },
+    bus: { share: 0.1, vmin: 6.5, vmax: 8.5, r: 1.15, reach: 2.2 },
+  };
+
+/** The kind for a random number from 0 to 1, by the kinds' shares. */
+export function pickKind(roll: number): NpcKind {
+  let sum = 0;
+  for (const kind of Object.keys(KINDS) as NpcKind[]) {
+    sum += KINDS[kind].share;
+    if (roll < sum) return kind;
+  }
+  return 'keke';
+}
 
 export interface Npc {
   kind: NpcKind;
@@ -21,8 +43,9 @@ export interface Npc {
   t: number;
   v: number;
   vmax: number;
-  /** Collision radius in metres. */
+  /** Its footprint: a capsule, see KINDS. */
   r: number;
+  reach: number;
   x: number;
   y: number;
   h: number;
@@ -40,6 +63,7 @@ export interface Npc {
  */
 export class TrafficRing {
   private readonly cells = new Map<number, number[]>();
+  private readonly mains = new Map<number, number[]>();
 
   constructor(
     private readonly nodes: Vec2[],
@@ -53,18 +77,29 @@ export class TrafficRing {
       if (!roads.adjacency[a]!.some((e) => e.ok) || roads.nodeWidth[a]! < 6) continue;
       const [x, y] = nodes[a]!;
       const k = ringKey(x, y);
-      const list = this.cells.get(k);
-      if (list) list.push(a);
-      else this.cells.set(k, [a]);
+      for (const cells of roads.nodeWidth[a]! >= MAIN_W ? [this.cells, this.mains] : [this.cells]) {
+        const list = cells.get(k);
+        if (list) list.push(a);
+        else cells.set(k, [a]);
+      }
     }
   }
 
-  /** A node `min` to `far` metres from (x, y), or -1 if none was found. */
-  pick(x: number, y: number, rand: () => number, min = this.near): number {
-    for (let tries = 0; tries < 40; tries++) {
-      const a = rand() * Math.PI * 2;
+  /**
+   * A node `min` to `far` metres from (x, y), or -1 if none was found. Mostly on the main roads, where traffic is
+   * seen (REAL-2: they are one node in fifteen), and with `h`, a heading, mostly on that side.
+   */
+  pick(x: number, y: number, rand: () => number, min = this.near, h?: number): number {
+    const mains = rand() < ON_MAINS;
+    const ahead = h !== undefined && rand() < AHEAD;
+    for (let tries = 0; tries < 80; tries++) {
+      // Nothing that way after half the tries: anywhere will do.
+      const fussy = tries < 40;
+      const a = fussy && ahead ? h + (rand() - 0.5) * 1.6 : rand() * Math.PI * 2;
       const d = min + rand() * (this.far - min);
-      const list = this.cells.get(ringKey(x + Math.cos(a) * d, y + Math.sin(a) * d));
+      const list = (fussy && mains ? this.mains : this.cells).get(
+        ringKey(x + Math.cos(a) * d, y + Math.sin(a) * d),
+      );
       if (!list) continue;
       const n = list[Math.floor(rand() * list.length)]!;
       const [nx, ny] = this.nodes[n]!;
@@ -76,13 +111,34 @@ export class TrafficRing {
 }
 
 const RING_CELL = 100;
+/** Main roads: as wide as this, in metres. */
+const MAIN_W = 8;
+/** The share of traffic that comes in on a main road, and the share that comes in ahead of the keke. */
+const ON_MAINS = 0.8;
+const AHEAD = 0.75;
+/** Behind the keke and further than this, a vehicle is out of sight for good and can come back ahead. */
+const BEHIND = 160;
 const ringKey = (x: number, y: number) =>
   (Math.floor(x / RING_CELL) + 32768) * 65536 + (Math.floor(y / RING_CELL) + 32768);
 
-/** A vehicle standing on node `a`, setting off along one of its roads. */
-function spawnAt(roads: RoadNetwork, nodes: Vec2[], rand: () => number, a: number): Npc {
-  const e = roads.adjacency[a]!.find((x) => x.ok) ?? roads.adjacency[a]![0]!;
-  const kind: NpcKind = rand() < 0.5 ? 'keke' : 'car';
+/** A vehicle standing on node `a`, setting off along its widest road; with `to`, mostly the way that leads there. */
+function spawnAt(
+  roads: RoadNetwork,
+  nodes: Vec2[],
+  rand: () => number,
+  a: number,
+  to?: { x: number; y: number },
+): Npc {
+  const ways = roads.adjacency[a]!.filter((x) => x.ok);
+  const widest = Math.max(...ways.map((x) => x.w));
+  const along = ways.filter((x) => x.w === widest);
+  let e = along[Math.floor(rand() * along.length)] ?? roads.adjacency[a]![0]!;
+  if (to && rand() < AHEAD) {
+    const left = (x: { to: number }) => Math.hypot(nodes[x.to]![0] - to.x, nodes[x.to]![1] - to.y);
+    for (const x of along) if (left(x) < left(e)) e = x;
+  }
+  const kind = pickKind(rand());
+  const { vmin, vmax, r, reach } = KINDS[kind];
   const [x, y] = nodes[a]!;
   return {
     kind,
@@ -93,8 +149,9 @@ function spawnAt(roads: RoadNetwork, nodes: Vec2[], rand: () => number, a: numbe
     w: e.w,
     t: rand() * e.len,
     v: 0,
-    vmax: kind === 'keke' ? 6.5 + rand() * 2 : 8 + rand() * 3,
-    r: kind === 'keke' ? 1.25 : 2.0,
+    vmax: vmin + rand() * (vmax - vmin),
+    r,
+    reach,
     x,
     y,
     h: 0,
@@ -132,26 +189,35 @@ export function createTraffic(
   return out;
 }
 
-/** Map C2b: vehicles further away than the ring's far edge come back on a road within the ring. */
+/**
+ * Map C2b: vehicles further away than the ring's far edge come back on a road within the ring. With the keke's
+ * heading `h`, so do those well behind it (REAL-2), so the traffic is where the driver is going.
+ */
 export function keepTrafficNear(
   npcs: Npc[],
   ring: TrafficRing,
   roads: RoadNetwork,
   nodes: Vec2[],
-  player: { x: number; y: number },
+  player: { x: number; y: number; h?: number; v?: number },
   rand: () => number,
 ): void {
+  // Standing still or backing up, the driver may turn round, so only what is out of reach moves.
+  const h = (player.v ?? 0) > 3 ? player.h : undefined;
   for (const n of npcs) {
-    if (Math.hypot(n.x - player.x, n.y - player.y) <= ring.far) continue;
-    const a = ring.pick(player.x, player.y, rand);
+    const dx = n.x - player.x;
+    const dy = n.y - player.y;
+    const behind = h !== undefined && dx * Math.cos(h) + dy * Math.sin(h) < -BEHIND;
+    if (!behind && Math.hypot(dx, dy) <= ring.far) continue;
+    const a = ring.pick(player.x, player.y, rand, ring.near, h);
     // The renderer made its mesh by kind and colour, so those stay; it is moved in place.
     if (a >= 0)
       Object.assign(n, {
-        ...spawnAt(roads, nodes, rand, a),
+        ...spawnAt(roads, nodes, rand, a, player),
         kind: n.kind,
         colour: n.colour,
         vmax: n.vmax,
         r: n.r,
+        reach: n.reach,
       });
   }
 }
@@ -162,6 +228,11 @@ const angDiff = (from: number, to: number) => {
   if (d < -Math.PI) d += Math.PI * 2;
   return d;
 };
+
+/** How hard traffic brakes, in m/s². */
+const BRAKE = 10;
+/** How much likelier traffic is to take a main road than a side street at each junction. */
+const STAY = 10;
 
 export function stepTraffic(
   npcs: Npc[],
@@ -179,7 +250,7 @@ export function stepTraffic(
     if (n.ghost > 0) n.ghost -= dt;
     else if (blockedAhead(n, fx, fy, player, npcs, wardens)) target = 0;
 
-    n.v = target < n.v ? Math.max(target, n.v - 10 * dt) : Math.min(target, n.v + 3.5 * dt);
+    n.v = target < n.v ? Math.max(target, n.v - BRAKE * dt) : Math.min(target, n.v + 3.5 * dt);
     if (n.v < 0.2) {
       n.stuck += dt;
       if (n.stuck > 7) {
@@ -199,11 +270,11 @@ export function stepTraffic(
       if (!opts.length) opts = edges;
       // Prefer bigger roads, like real traffic.
       let total = 0;
-      for (const e of opts) total += e.w >= 8 ? 3 : 1;
+      for (const e of opts) total += e.w >= MAIN_W ? STAY : 1;
       let pickR = rand() * total;
       let next = opts[0]!;
       for (const e of opts) {
-        pickR -= e.w >= 8 ? 3 : 1;
+        pickR -= e.w >= MAIN_W ? STAY : 1;
         if (pickR <= 0) {
           next = e;
           break;
@@ -251,7 +322,11 @@ function blockedAhead(
     const ey = m.y - n.y;
     const a2 = ex * fx + ey * fy;
     const sameWay = Math.cos(m.h) * fx + Math.sin(m.h) * fy > 0.2;
-    if (a2 > 0 && a2 < 7.5 && Math.abs(-ex * fy + ey * fx) < 2.2 && sameWay) return true;
+    // Room for both lengths, plus what it takes to slow to the speed of the one in front (REAL-2). The model
+    // trails its place on the road by an eighth of a second (see stepTraffic), so that is covered too.
+    const slow = Math.max(0, n.v * n.v - m.v * m.v) / (2 * BRAKE) + n.v / 8;
+    const gap = Math.max(7.5, 1.5 + n.r + n.reach + m.r + m.reach + slow);
+    if (a2 > 0 && a2 < gap && Math.abs(-ex * fy + ey * fx) < 2.2 && sameWay) return true;
   }
   // Wardens stand on the ground: traffic on a flyover's deck goes over them.
   for (const w of n.level ? [] : wardens) {
@@ -278,13 +353,19 @@ export function pushOutOfTraffic(
   let impact = 0;
   for (const n of npcs) {
     if (n.level !== level) continue;
-    const dx = pos.x - n.x;
-    const dy = pos.y - n.y;
+    // The nearest point on the vehicle's middle line, then out of the capsule around it.
+    const fx = Math.cos(n.h);
+    const fy = Math.sin(n.h);
+    const along = Math.max(-n.reach, Math.min(n.reach, (pos.x - n.x) * fx + (pos.y - n.y) * fy));
+    const cx = n.x + fx * along;
+    const cy = n.y + fy * along;
+    const dx = pos.x - cx;
+    const dy = pos.y - cy;
     const d = Math.hypot(dx, dy);
     const min = r + n.r;
     if (d < min && d > 1e-4) {
-      pos.x = n.x + (dx / d) * min;
-      pos.y = n.y + (dy / d) * min;
+      pos.x = cx + (dx / d) * min;
+      pos.y = cy + (dy / d) * min;
       impact = Math.max(impact, speed + n.v * 0.5);
     }
   }

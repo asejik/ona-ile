@@ -7,7 +7,6 @@ import type { Terrain } from '../world/terrain';
 import type { Zone, ZonePothole } from '../world/zone';
 import {
   VERTEX_COLOURS,
-  carGeometry,
   kekeGeometry,
   personGeometry,
   signalTexture,
@@ -15,6 +14,7 @@ import {
   type WardenModel,
 } from './models';
 import { createPotholeView } from './potholes';
+import { buildTraffic } from './traffic';
 import {
   buildTrees,
   buildingMaterials,
@@ -25,9 +25,6 @@ import {
 } from './world';
 
 const HAZE = '#E6CFA8';
-const CAR_COLOURS = ['#F1F1EE', '#B9BCC0', '#6D1F2B', '#24477A', '#1B1B1B', '#B08A3E', '#E3E1DA'];
-const KEKE_ROOFS = ['#1D3B2C', '#2C2C2C', '#5B2B1F'];
-const DRIVER_SHIRTS = ['#3D6FB6', '#E2E2DC', '#7B3F2B', '#2E7D4F'];
 
 export interface SceneWorld {
   wardens: Warden[];
@@ -152,27 +149,8 @@ export function createScene(
   keke.add(kekeBody, ayo);
   scene.add(keke);
 
-  // Traffic: one merged mesh per vehicle.
-  const npcMeshes = world.npcs.map((n) => {
-    let mesh: THREE.Mesh;
-    if (n.kind === 'keke') {
-      mesh = new THREE.Mesh(
-        kekeGeometry('#F2C230', '#1F6B45', KEKE_ROOFS[n.colour % KEKE_ROOFS.length]!),
-        VERTEX_COLOURS,
-      );
-      const driver = new THREE.Mesh(
-        personGeometry(DRIVER_SHIRTS[n.colour % DRIVER_SHIRTS.length]!, { seated: true }),
-        VERTEX_COLOURS,
-      );
-      driver.position.set(0.42, 0, 0);
-      mesh.add(driver);
-    } else {
-      mesh = new THREE.Mesh(carGeometry(CAR_COLOURS[n.colour % CAR_COLOURS.length]!), VERTEX_COLOURS);
-    }
-    mesh.castShadow = true;
-    scene.add(mesh);
-    return mesh;
-  });
+  const traffic = buildTraffic(world.npcs, terrain, opts.detail.fogFar);
+  scene.add(...traffic.objects);
 
   const stopTex = signalTexture('stop');
   const goTex = signalTexture('go');
@@ -236,12 +214,7 @@ export function createScene(
       sun.target.position.set(p.x, gy, -p.y);
       trees.update(p);
 
-      world.npcs.forEach((n, i) => {
-        const m = npcMeshes[i]!;
-        m.position.set(n.x, terrain.heightAt(n.x, n.y, n.level), -n.y);
-        m.rotation.y = n.h;
-        m.rotation.z = pitch(n.x, n.y, n.h, n.level);
-      });
+      traffic.update(p);
 
       world.wardens.forEach((w, i) => {
         const m = wardenModels[i]!;

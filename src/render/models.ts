@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 
-type Part = [
+export type Part = [
   geometry: THREE.BufferGeometry,
   colour: string,
   x: number,
@@ -52,11 +52,20 @@ export function mergeParts(list: Part[]): THREE.BufferGeometry {
 
 export const VERTEX_COLOURS = new THREE.MeshLambertMaterial({ vertexColors: true });
 
+/** The colour of the parts that take each vehicle's own colour, where one mesh draws many (REAL-2). */
+export const TINT = '#FFFFFF';
+
 /** The keke: yellow body, green stripe, dark canopy, three wheels. */
-export function kekeGeometry(body = '#F2C230', stripe = '#1F6B45', roof = '#1D3B2C'): THREE.BufferGeometry {
+export function kekeGeometry(): THREE.BufferGeometry {
+  return mergeParts(kekeParts('#1D3B2C'));
+}
+
+export function kekeParts(roof: string): Part[] {
+  const body = '#F2C230';
+  const stripe = '#1F6B45';
   const wheel = new THREE.CylinderGeometry(0.3, 0.3, 0.2, 12);
   const post = BOX(0.06, 1.05, 0.06);
-  return mergeParts([
+  return [
     [BOX(2.0, 0.55, 1.25), body, -0.15, 0.62, 0],
     [BOX(2.02, 0.1, 1.27), stripe, -0.15, 0.8, 0],
     [BOX(0.7, 0.9, 0.95), body, 1.0, 0.77, 0],
@@ -73,12 +82,12 @@ export function kekeGeometry(body = '#F2C230', stripe = '#1F6B45', roof = '#1D3B
     [wheel, '#1D1D1D', -0.85, 0.3, 0.66, Math.PI / 2],
     [wheel, '#1D1D1D', -0.85, 0.3, -0.66, Math.PI / 2],
     [BOX(0.06, 0.2, 0.32), '#FFF3B8', 1.37, 0.96, 0],
-  ]);
+  ];
 }
 
-export function carGeometry(body: string): THREE.BufferGeometry {
+export function carParts(body: string): Part[] {
   const wheel = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 12);
-  return mergeParts([
+  return [
     [BOX(4.1, 0.62, 1.76), body, 0, 0.62, 0],
     [BOX(2.1, 0.58, 1.6), '#2A3138', -0.25, 1.2, 0],
     [BOX(2.0, 0.06, 1.5), body, -0.25, 1.52, 0],
@@ -90,7 +99,53 @@ export function carGeometry(body: string): THREE.BufferGeometry {
     [BOX(0.05, 0.16, 0.4), '#FFF3B8', 2.06, 0.72, -0.6],
     [BOX(0.05, 0.14, 0.36), '#B3261E', -2.06, 0.72, 0.62],
     [BOX(0.05, 0.14, 0.36), '#B3261E', -2.06, 0.72, -0.62],
-  ]);
+  ];
+}
+
+/** An okada, a motorcycle taxi (REAL-2), with its rider's legs; the rider's body is drawn with the other drivers. */
+export function okadaParts(body: string): Part[] {
+  const wheel = new THREE.CylinderGeometry(0.32, 0.32, 0.12, 12);
+  const trousers = '#2B2B33';
+  return [
+    [wheel, '#1B1B1B', 0.72, 0.32, 0, Math.PI / 2],
+    [wheel, '#1B1B1B', -0.68, 0.32, 0, Math.PI / 2],
+    [BOX(1.3, 0.12, 0.12), '#3A3A3A', 0, 0.5, 0],
+    [BOX(0.5, 0.26, 0.3), body, 0.25, 0.72, 0],
+    [BOX(0.7, 0.12, 0.3), '#1E1E1E', -0.3, 0.74, 0],
+    [BOX(0.08, 0.6, 0.08), '#3A3A3A', 0.62, 0.74, 0, 0, 0, 0.35],
+    [BOX(0.06, 0.06, 0.66), '#2A2A2A', 0.52, 1.02, 0],
+    [BOX(0.06, 0.14, 0.18), '#FFF3B8', 0.72, 0.88, 0],
+    [BOX(0.05, 0.1, 0.16), '#B3261E', -0.92, 0.72, 0],
+    [BOX(0.3, 0.08, 0.2), body, -0.76, 0.68, 0],
+    [BOX(0.46, 0.15, 0.15), trousers, 0.02, 0.82, 0.21],
+    [BOX(0.46, 0.15, 0.15), trousers, 0.02, 0.82, -0.21],
+    [BOX(0.14, 0.5, 0.14), trousers, 0.2, 0.55, 0.21],
+    [BOX(0.14, 0.5, 0.14), trousers, 0.2, 0.55, -0.21],
+  ];
+}
+
+/** A commuter minibus (REAL-2): a box body with a short nose, windows all round, a coloured band. */
+export function busParts(body: string): Part[] {
+  const wheel = new THREE.CylinderGeometry(0.38, 0.38, 0.26, 12);
+  const glass = '#2A3138';
+  return [
+    [BOX(5.9, 1.45, 2.0), body, -0.35, 1.22, 0],
+    [BOX(0.8, 0.8, 1.9), body, 2.95, 0.9, 0],
+    [BOX(4.9, 0.55, 2.04), glass, -0.55, 1.52, 0],
+    [BOX(0.08, 0.6, 1.76), glass, 2.6, 1.55, 0],
+    [BOX(0.08, 0.5, 1.6), glass, -3.3, 1.55, 0],
+    [BOX(5.92, 0.16, 2.03), '#1F6B45', -0.35, 0.92, 0],
+    [BOX(5.6, 0.08, 1.8), body, -0.4, 1.98, 0],
+    [BOX(3.2, 0.1, 1.3), '#5A5F63', -0.7, 2.07, 0],
+    [wheel, '#1B1B1B', 2.25, 0.38, 0.94, Math.PI / 2],
+    [wheel, '#1B1B1B', 2.25, 0.38, -0.94, Math.PI / 2],
+    [wheel, '#1B1B1B', -2.1, 0.38, 0.94, Math.PI / 2],
+    [wheel, '#1B1B1B', -2.1, 0.38, -0.94, Math.PI / 2],
+    [BOX(0.05, 0.2, 0.36), '#FFF3B8', 3.36, 0.92, 0.66],
+    [BOX(0.05, 0.2, 0.36), '#FFF3B8', 3.36, 0.92, -0.66],
+    [BOX(0.05, 0.3, 0.2), '#B3261E', -3.31, 0.95, 0.84],
+    [BOX(0.05, 0.3, 0.2), '#B3261E', -3.31, 0.95, -0.84],
+  ];
 }
 
 export interface PersonStyle {
@@ -104,6 +159,10 @@ export interface PersonStyle {
 
 /** A simple standing or seated figure. Expressive characters arrive with the art pipeline (M5). */
 export function personGeometry(cloth: string, o: PersonStyle = {}): THREE.BufferGeometry {
+  return mergeParts(personParts(cloth, o));
+}
+
+export function personParts(cloth: string, o: PersonStyle = {}): Part[] {
   const yb = o.seated ? -0.18 : 0;
   const parts: Part[] = [];
   if (!o.seated) parts.push([BOX(0.24, 0.8, 0.36), o.pants ?? '#2B2B33', 0, 0.4, 0]);
@@ -112,7 +171,7 @@ export function personGeometry(cloth: string, o: PersonStyle = {}): THREE.Buffer
   if (!o.noRightArm) parts.push([BOX(0.12, 0.62, 0.12), cloth, 0, yb + 1.13, 0.31]);
   parts.push([new THREE.SphereGeometry(0.17, 10, 8), o.skin ?? '#6B4128', 0.02, yb + 1.68, 0]);
   if (o.cap) parts.push([new THREE.CylinderGeometry(0.18, 0.18, 0.12, 10), o.cap, 0, yb + 1.82, 0]);
-  return mergeParts(parts);
+  return parts;
 }
 
 /** STOP (white-bordered octagon) and GO (circle with an arrow) signs, as DESIGN.md §6 asks. */

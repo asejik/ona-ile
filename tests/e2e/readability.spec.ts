@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { QUALITY } from '../../src/platform/settings';
 import { closeCards, startGame } from './play';
 
 test.setTimeout(240_000);
@@ -55,8 +56,8 @@ test('text size, reduce motion and graphics quality (ACC-2, SYS-1)', async ({ pa
   await page.locator('#settingsBtn').click();
   await settings.locator('#gfxRestartBtn').click();
   await page.waitForFunction(() => window.__ona?.ready === true, undefined, { timeout: 60_000 });
-  // Medium quality: 13 vehicles of traffic (low has 10, high 16), and the choices were kept.
-  expect(await page.evaluate(() => window.__ona.traffic)).toBe(13);
+  // Medium quality has its own amount of traffic, and the choices were kept.
+  expect(await page.evaluate(() => window.__ona.traffic)).toBe(QUALITY.medium.traffic);
   await expect(page.locator('html')).toHaveAttribute('data-text-size', 'larger');
   await expect(page.locator('html')).toHaveAttribute('data-reduce-motion', '');
   await page.locator('#startBtn').click();

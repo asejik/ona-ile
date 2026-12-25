@@ -357,7 +357,7 @@ async function boot(): Promise<void> {
   if (!zone.places) await streamer.ensure(zone.spots, STORY_REACH);
   const wardens = createWardens(islands);
   // Map C2b: traffic stays around the keke; what falls behind comes back just beyond the fog.
-  const ring = new TrafficRing(zone.nodes, roads, quality.fogFar + 20, quality.fogFar + 220);
+  const ring = new TrafficRing(zone.nodes, roads, quality.fogFar + 20, quality.fogFar + 120);
   const npcs = createTraffic(roads, zone.nodes, rand, quality.traffic, { ring, x: start.x, y: start.y });
   const { spots, workshop, challenges } = zone.places
     ? readPlaces(zone.places, roads)

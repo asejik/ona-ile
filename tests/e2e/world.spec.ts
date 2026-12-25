@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { QUALITY } from '../../src/platform/settings';
 import { startGame } from './play';
 
 // Checks that the prototype's world is present (M2a), and that it stays within the PRD budgets.
@@ -10,7 +11,7 @@ test('the world has traffic, wardens, a minimap and stays within budget', async 
   await expect.poll(() => page.evaluate(() => window.__ona.wardens?.length ?? 0)).toBe(3);
 
   const s = await page.evaluate(() => ({ stats: window.__ona.stats!, traffic: window.__ona.traffic! }));
-  expect(s.traffic).toBe(isMobile ? 10 : 16);
+  expect(s.traffic).toBe(QUALITY[isMobile ? 'low' : 'high'].traffic);
   // PRD performance budget: at most 150 draw calls and 300k triangles on screen.
   expect(s.stats.calls).toBeGreaterThan(0);
   expect(s.stats.calls).toBeLessThanOrEqual(150);

@@ -57,7 +57,7 @@ test('an old ?city link opens the city with the story’s places, and its maps a
   const far = await page.evaluate(() => window.__ona.stats!);
   expect(far.calls).toBeLessThanOrEqual(150);
   expect(far.triangles).toBeLessThanOrEqual(300_000);
-  // The traffic left behind comes back around the keke, no further than the fog plus 220 m.
+  // The traffic left behind comes back around the keke, no further than the fog plus 120 m.
   await expect
     .poll(
       () =>
@@ -67,7 +67,7 @@ test('an old ?city link opens the city with the story’s places, and its maps a
         }),
       { timeout: 60_000 },
     )
-    .toBeLessThan(700);
+    .toBeLessThan(600);
   // Map C3c: passengers wait out here too, not only in the centre (the nearest was 1.9 km away).
   const nearest = await page.evaluate(() => {
     const p = window.__ona.player!;
