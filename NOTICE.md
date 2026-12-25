@@ -21,6 +21,11 @@ raises the flyover's deck on ramps, and moves the ground roads that run
 alongside it a few metres out from under the ramps. Where OpenStreetMap marks
 only a bridge's span, the ramps run on along the road beyond it; a bridge with
 no room for ramps (a road joining close to its ends) is kept on the ground.
+One flyover is our own addition, not OpenStreetMap's: the one at the Unity
+Roundabout between Challenge and Offa Garage (opened January 2025), missing
+from the extract. Its points are in `content/zones/*.overrides.json`: the middle
+of the OpenStreetMap roads below it, from local knowledge and public news
+reports, not traced from any other map.
 It also adds kerbs that
 OpenStreetMap does not map: a median between the two halves of each dual
 carriageway, and a low kerb along the main roads' edges, open where roads,

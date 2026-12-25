@@ -11,7 +11,8 @@ import { Terrain } from '../../src/world/terrain';
 import { placeWorkshop } from '../../src/world/workshop';
 import { realZone } from './fixtures';
 
-// R3b: the Post Office flyover's deck stands on ramps and pillars a level above the ground.
+// R3b: the flyovers' decks stand on ramps and pillars a level above the ground: the Post Office's, and the one at
+// the Unity Roundabout (Challenge), which OSM doesn't have and the overrides' `flyovers` add.
 type Pt = [number, number];
 const zone = realZone();
 const fly = new Flyovers(zone);
@@ -50,15 +51,25 @@ function along(i: number, step = 1, off = 0): Pt[] {
   return out;
 }
 
-describe('the Post Office flyover', () => {
-  it('is the two halves of Murtala Muhammad Way over the Post Office Roundabout', () => {
-    expect(fly.list).toHaveLength(2);
-    for (const f of fly.list) {
+const POST_OFFICE = 'Post Office Roundabout';
+const UNITY = 'Ajase Ipo Road / Unity Road Roundabout';
+const OVER = [POST_OFFICE, UNITY];
+/** The decks over a roundabout. */
+const decksOver = (name: string) => {
+  const rb = zone.roundabouts.find((b) => b.name === name)!;
+  return fly.list.filter((f) => f.pts.some(([x, y]) => Math.hypot(x - rb.x, y - rb.y) < rb.r));
+};
+
+describe('the flyovers', () => {
+  it.each(OVER)('are the two halves of Murtala Muhammad Way over the %s', (name) => {
+    expect(fly.list).toHaveLength(2 * OVER.length);
+    expect(decksOver(name)).toHaveLength(2);
+    for (const f of decksOver(name)) {
       const r = zone.roads[f.road]!;
       expect(r.n).toBe('Murtala Muhammad Way');
       expect(r.br).toBe(1);
       expect(r.ow).toBe(1);
-      const rb = zone.roundabouts.find((b) => b.name === 'Post Office Roundabout')!;
+      const rb = zone.roundabouts.find((b) => b.name === name)!;
       const over = f.pts.findIndex(([x, y]) => Math.hypot(x - rb.x, y - rb.y) < rb.r);
       expect(over).toBeGreaterThan(0);
       expect(f.rise[over]!).toBeGreaterThanOrEqual(5);
@@ -196,15 +207,43 @@ describe('the Post Office flyover', () => {
         if (r.rise![k]! >= FLY_LOW) expect(roads.adjacency[n]!.length).toBe(2);
       });
     }
-    // Under the deck there is only the Post Office Roundabout's junction, on the ground.
+    // Under the decks there are only the two roundabouts' junctions, on the ground.
     const under = zone.junctions.filter((j) => fly.riseAt(j.x, j.y) >= FLY_LOW);
-    expect(under.map((j) => j.rb)).toEqual([
-      zone.roundabouts.findIndex((b) => b.name === 'Post Office Roundabout'),
-    ]);
+    const rbs = OVER.map((name) => zone.roundabouts.findIndex((b) => b.name === name));
+    expect(under.map((j) => j.rb).sort()).toEqual(rbs.sort());
     for (const [x, y] of zone.potholes) {
       for (const i of flyRoads) {
         if (fly.riseAt(x, y) >= FLY_LOW) expect(lineDistTo(i, x, y)).toBeGreaterThan(zone.roads[i]!.w / 2);
       }
+    }
+  });
+
+  it('takes Murtala Muhammad Way over the Unity Roundabout, from Challenge to Offa Garage and back', () => {
+    // One half each way: a trip straight on, from Murtala Muhammad Way near Challenge to Ajase Ipo Road towards
+    // Offa Garage or the other way, goes over the deck and never touches the roundabout.
+    const ends: [Pt, Pt][] = [
+      [
+        [253.3, -186.3],
+        [188.4, -751.9],
+      ],
+      [
+        [209.8, -767],
+        [265.1, -195],
+      ],
+    ];
+    const ring = new Set(zone.roads.filter((r) => r.rb).flatMap((r) => r.p));
+    for (const [from, to] of ends) {
+      const node = (p: Pt) => zone.nodes.findIndex(([x, y]) => Math.hypot(x - p[0], y - p[1]) < 0.2);
+      expect(node(from)).toBeGreaterThanOrEqual(0);
+      const tree = routeTree(roads, node(to));
+      const route = routeFrom(tree, roads, zone.nodes, from[0], from[1], 0);
+      const high = route.pts.filter(([x, y]) => fly.riseAt(x, y) > 5);
+      expect(high.length).toBeGreaterThan(3);
+      for (const n of ring) {
+        const [x, y] = zone.nodes[n]!;
+        for (const [px, py] of route.pts) expect(Math.hypot(px - x, py - y)).toBeGreaterThan(0.1);
+      }
+      expect(route.len).toBeLessThan(620);
     }
   });
 

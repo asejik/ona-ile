@@ -80,23 +80,29 @@ describe('minimap names', async () => {
 
 describe('signs under a flyover', () => {
   const fly = new Flyovers(zone);
-  const under = placeSignPosts(
+  const low = placeSignPosts(
     zone,
     roads,
     islands,
     (x, y) => buildings.collide(x, y, 0.6).hit,
     undefined,
     (x, y) => fly.over(x, y, 2.5),
-  ).filter((p) => fly.over(p.x, p.y, 2.5));
+  );
+  const under = low.filter((p) => fly.over(p.x, p.y, 2.5));
 
   it('stay below the deck: at most three boards a post, all of them still there', () => {
-    // The Post Office Roundabout, below the Murtala Muhammad Way flyover.
     expect(under.length).toBeGreaterThan(1);
     for (const p of under) expect(p.plates.length + p.blades.length).toBeLessThanOrEqual(3);
-    const tall = posts.filter((p) => fly.over(p.x, p.y, 2.5));
     const names = (list: typeof posts) =>
       list.flatMap((p) => [...p.plates.map((x) => x.name), ...p.blades.map((x) => x.to)]).sort();
-    expect(names(under)).toEqual(names(tall));
+    // Below the Murtala Muhammad Way flyovers. The Unity Roundabout's island reaches out past its deck, so every
+    // post on an island counts, under the deck or beside it.
+    for (const name of ['Post Office Roundabout', 'Ajase Ipo Road / Unity Road Roundabout']) {
+      const rb = zone.roundabouts.find((b) => b.name === name)!;
+      const on = (list: typeof posts) => list.filter((p) => Math.hypot(p.x - rb.x, p.y - rb.y) < rb.r);
+      expect(on(under).length).toBeGreaterThan(0);
+      expect(names(on(low))).toEqual(names(on(posts)));
+    }
   });
 
   it('do not stand in each other or in the warden', () => {

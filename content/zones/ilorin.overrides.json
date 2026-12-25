@@ -1,5 +1,5 @@
 {
-  "_about": "Hand-checked fixes applied on top of the OSM extract by tools/build_zone.py. Edit this file, then run npm run zone. Never edit public/zones/ by hand. roundaboutNames: the roundabout's index (as listed by npm run zone) -> its local name. areas: {name, lat, lon} for neighbourhood names that signposts can point to.",
+  "_about": "Hand-checked fixes applied on top of the OSM extract by tools/build_zone.py. Edit this file, then run npm run zone. Never edit public/zones/ by hand. roundaboutNames: the roundabout's index (as listed by npm run zone) -> its local name. areas: {name, lat, lon} for neighbourhood names that signposts can point to. flyovers: flyovers OSM doesn't have yet, as the points of each half.",
   "roadNames": {
     "Beeluxury.ng": "Sabo Oke Road",
     "High Court road": "High Court Road",
@@ -8,5 +8,40 @@
     "Murtala Muhammad Road": "Murtala Muhammad Way"
   },
   "roundaboutNames": {},
-  "areas": []
+  "areas": [],
+  "flyovers": [
+    {
+      "_about": "Our own addition, not from OpenStreetMap: the flyover at the Unity Roundabout, opened January 2025 (public news reports: 457 m). The owner, who is local, confirmed it runs between Challenge and Offa Garage. Its points are the middle of the OSM roads below it, not traced from any map. Halves are one-way, in the direction of travel; each half's first and last points lie on the roads it leaves and joins.",
+      "name": "Murtala Muhammad Way",
+      "w": 10.5,
+      "halves": [
+        [
+          [8.482512, 4.563173],
+          [8.482293, 4.563155],
+          [8.481389, 4.563007],
+          [8.480938, 4.562918],
+          [8.480394, 4.562804],
+          [8.479848, 4.562728],
+          [8.47944, 4.562691],
+          [8.479123, 4.562669],
+          [8.478894, 4.562656],
+          [8.478667, 4.562659],
+          [8.478423, 4.562662]
+        ],
+        [
+          [8.478423, 4.562802],
+          [8.478668, 4.562745],
+          [8.478893, 4.562741],
+          [8.479117, 4.562754],
+          [8.479433, 4.562776],
+          [8.479839, 4.562813],
+          [8.480379, 4.562888],
+          [8.480921, 4.563002],
+          [8.481374, 4.563091],
+          [8.482279, 4.563239],
+          [8.482512, 4.563293]
+        ]
+      ]
+    }
+  ]
 }

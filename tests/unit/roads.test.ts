@@ -52,8 +52,8 @@ describe('real zone: Post Office and Unity Road', () => {
   it('loads and has the expected size', () => {
     const zone = realZone();
     expect(zone.id).toBe('zone1-post-office');
-    expect(zone.nodes.length).toBe(2528);
-    expect(zone.roads.length).toBe(325);
+    expect(zone.nodes.length).toBe(2788);
+    expect(zone.roads.length).toBe(331);
     expect(zone.attribution).toContain('OpenStreetMap');
   });
 

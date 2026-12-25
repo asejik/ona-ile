@@ -223,6 +223,52 @@ def _layer(t):
         return 1
 
 
+def add_flyovers(roads, out_nodes, entries, proj):
+    """Flyovers OSM doesn't have yet, from the overrides' `flyovers`. Each half is a one-way line of (lat, lon)
+    points, in the direction of travel, whose ends lie on the one-way roads it leaves and joins. It becomes three
+    roads, as OSM would map it: a way off, the bridge, and a way back on. Returns the new roads' indices."""
+    def join(p, u):
+        """The node where a half meets the nearest road running its way, put into that road if it isn't there."""
+        best = None
+        for r in roads:
+            if not r.get("ow") or r.get("rb") or r.get("br"):
+                continue
+            for k, (i, j) in enumerate(zip(r["p"], r["p"][1:])):
+                a, b = out_nodes[i], out_nodes[j]
+                dx, dy = b[0] - a[0], b[1] - a[1]
+                L2 = dx * dx + dy * dy
+                if not L2 or dx * u[0] + dy * u[1] <= 0:
+                    continue
+                t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2))
+                q = (a[0] + dx * t, a[1] + dy * t)
+                if best is None or math.dist(p, q) < best[0]:
+                    best = (math.dist(p, q), q, r, k)
+        if best is None or best[0] > 5.0:
+            raise SystemExit(f"flyovers: no one-way road within 5 m of {p}")
+        _, q, r, k = best
+        for i in (r["p"][k], r["p"][k + 1]):
+            if math.dist(q, out_nodes[i]) < 1.0:
+                return i
+        out_nodes.append([round(q[0], 1), round(q[1], 1)])
+        r["p"].insert(k + 1, len(out_nodes) - 1)
+        return len(out_nodes) - 1
+
+    added = []
+    for entry in entries:
+        for half in entry["halves"]:
+            P = [proj({"lat": lat, "lon": lon}) for lat, lon in half]
+            first = join(P[0], (P[1][0] - P[0][0], P[1][1] - P[0][1]))
+            last = join(P[-1], (P[-1][0] - P[-2][0], P[-1][1] - P[-2][1]))
+            deck = []
+            for x, y in P[1:-1]:
+                out_nodes.append([round(x, 1), round(y, 1)])
+                deck.append(len(out_nodes) - 1)
+            for ids, bridge in (([first, deck[0]], 0), (deck, 1), ([deck[-1], last], 0)):
+                added.append(len(roads))
+                roads.append({"n": entry["name"], "w": entry["w"], "p": ids, "ow": 1, **({"br": 1} if bridge else {})})
+    return added
+
+
 def _ramps_ahead(roads, out_nodes, flyovers):
     """Map C2b: OSM often marks only a bridge's span, and its ramps are the roads that carry on from its ends.
     Where a bridge is too short for its ramps, each runs on along the road straight ahead (taken into the bridge's
@@ -1934,6 +1980,7 @@ def main(src, dst, overrides_path=None):
             r = sum(math.hypot(p[0] - cx, p[1] - cy) for p in pts) / len(pts)
             roundabouts.append({"x": round(cx, 1), "y": round(cy, 1), "r": round(r, 1), "ids": set(ids)})
 
+    big.update(add_flyovers(roads, out_nodes, overrides.get("flyovers", []), proj))
     flyover_count = raise_flyovers(roads, out_nodes)
 
     name_report = None
