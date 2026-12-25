@@ -3,15 +3,15 @@
 ## Map data: OpenStreetMap
 
 Road, building and place data in `data/osm/` and the generated zone files
-(`baba-keke/zone1.js` and `public/zones/*.json`) are derived from
-OpenStreetMap.
+(`baba-keke/zone1.js`, `public/zones/` and the tests' copy of zone 1 in
+`tests/fixtures/zones/`) are derived from OpenStreetMap.
 
 Map data © OpenStreetMap contributors, available under the Open Database
 License (ODbL) 1.0: https://www.openstreetmap.org/copyright
 
 The game shows this credit on its title and credits screens.
 
-The city zone (`public/zones/ilorin.json`, Map C2b) is built from an extract of the whole city's roads, rivers
+The city zone the game loads (`public/zones/ilorin.json`, Map C2b) is built from an extract of the whole city's roads, rivers
 and named places (`data/osm/ilorin_2026-12-16.json.gz`, fetched through the Overpass API; see
 `data/osm/README.md`), an extract of its mosques, churches, filling stations and markets
 (`data/osm/ilorin-landmarks_2026-12-20.json.gz`, Map C3a) and zone 1's extract.
@@ -26,7 +26,8 @@ OpenStreetMap does not map: a median between the two halves of each dual
 carriageway, and a low kerb along the main roads' edges, open where roads,
 service roads and paths join.
 
-Share-alike: the derived zone data in `public/zones/`, and the tool that makes
+Share-alike: the derived zone data in `public/zones/` and
+`tests/fixtures/zones/`, and the tool that makes
 it (`tools/build_zone.py`, with `content/zones/`), are offered under the ODbL
 1.0.
 

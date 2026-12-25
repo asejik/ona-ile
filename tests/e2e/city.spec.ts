@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { startGame } from './play';
 
-// Map C2b: the whole city with ?city in the address. It keeps zone 1's story, wardens and budget, the maps
-// work anywhere in it, and the traffic stays around the keke.
+// The whole city, the game's map since Map C3c. It keeps the story's places, wardens and budget, the maps work
+// anywhere in it, and the traffic stays around the keke. Opened with ?city, as links from before C3c still do.
 test.setTimeout(240_000);
 
 /** Distinct colours in a sample of a canvas: a drawn map has many, a blank one one or two. */
@@ -16,7 +16,7 @@ const colours = (page: Page, selector: string) =>
     return seen.size;
   }, selector);
 
-test('the city loads with zone 1’s story, and its maps and traffic follow the keke', async ({
+test('an old ?city link opens the city with the story’s places, and its maps and traffic follow the keke', async ({
   page,
   isMobile,
 }) => {
@@ -25,7 +25,7 @@ test('the city loads with zone 1’s story, and its maps and traffic follow the 
   await startGame(page, { path: '/?city', graphics: 'auto' });
   const name = isMobile ? 'phone' : 'desktop';
 
-  // Zone 1's wardens, at zone 1's roundabouts; the PRD budget at the start.
+  // The story's wardens; the PRD budget at the start.
   await expect
     .poll(() => page.evaluate(() => window.__ona.wardens?.map((w) => w.name)))
     .toEqual(['Officer Biodun', 'Officer Kemi', 'Officer Musa']);

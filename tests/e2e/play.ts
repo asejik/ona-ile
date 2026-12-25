@@ -1,11 +1,18 @@
+import { readFileSync } from 'node:fs';
 import { expect, type Page } from '@playwright/test';
+import { parseZone, type Zone } from '../../src/world/zone';
+
+let zone: Zone | null = null;
+/** The map the game loads, read from the repo the way the game reads it (its road points are packed). */
+export const cityZone = (): Zone =>
+  (zone ??= parseZone(JSON.parse(readFileSync('public/zones/ilorin.json', 'utf8'))));
 
 /**
  * Loads the game, presses Start driving and taps through any intro cards, leaving the player driving.
  *
  * The game starts at the Low graphics setting unless `graphics` says otherwise: CI draws the 3D game on
  * the CPU, and Low is much quicker. Tests of the performance budget pass 'auto', the real default. A
- * setting the test changes itself is kept across reloads. `path` is the address to load, e.g. '/?city'.
+ * setting the test changes itself is kept across reloads. `path` is the address to load.
  */
 export async function startGame(
   page: Page,
@@ -18,7 +25,7 @@ export async function startGame(
     });
   }
   await page.goto(path);
-  // Map C2b: the whole city (`/?city`) takes longer to set up than zone 1.
+  // The whole city takes a while to set up with software WebGL (CI).
   await page.waitForFunction(() => window.__ona?.ready === true, undefined, { timeout: 120_000 });
   await page.locator('#startBtn').click();
   // The first frame after Start can hold the page's main thread for seconds with software WebGL (CI).

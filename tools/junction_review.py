@@ -4,7 +4,7 @@ Writes the junction review page for the M3 exit check: every junction's name pla
 local can compare them with the real streets.
 
 Usage:
-    python -I tools/junction_review.py public/zones/zone1-post-office.json <out.html>
+    python -I tools/junction_review.py tests/fixtures/zones/zone1-post-office.json <out.html>
 
 The page is a review aid, not part of the game; it is published as a private artifact, not committed.
 Map data (c) OpenStreetMap contributors, ODbL 1.0.

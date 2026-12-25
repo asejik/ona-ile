@@ -4,7 +4,7 @@ import { Potholes } from '../../src/sim/potholes';
 import { RoadNetwork } from '../../src/world/roads';
 import { Terrain } from '../../src/world/terrain';
 import { parseZone, wholeGrids, type ZoneArea } from '../../src/world/zone';
-import zoneJson from '../../public/zones/zone1-post-office.json?raw';
+import zoneJson from '../fixtures/zones/zone1-post-office.json?raw';
 import { realTiles, realZone } from './fixtures';
 
 // Map C2a: the ground's heights, land cover, junctions and potholes come in the tiles.

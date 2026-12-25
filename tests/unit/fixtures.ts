@@ -1,9 +1,12 @@
-import zoneJson from '../../public/zones/zone1-post-office.json?raw';
+import zoneJson from '../fixtures/zones/zone1-post-office.json?raw';
 import type { Zone } from '../../src/world/zone';
 import { mergeAreas, parseArea, parseZone, wholeGrids } from '../../src/world/zone';
 
-/** Map C1: the zone's tiles, as the build wrote them. */
-const tileFiles = import.meta.glob<string>('../../public/zones/zone1-post-office/t*.json', {
+/**
+ * Zone 1 (Post Office and Unity Road), as the build wrote it. Map C3c: the game now loads the whole city; this
+ * small zone of real streets stays as the tests' data (npm run zone:post-office).
+ */
+const tileFiles = import.meta.glob<string>('../fixtures/zones/zone1-post-office/t*.json', {
   query: '?raw',
   import: 'default',
   eager: true,
