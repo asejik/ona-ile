@@ -75,6 +75,8 @@ describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
     // Road / Asa Dam Road roundabout are pieces of its ring: no room for ramps, so they stay on the ground.
     expect(near(-2324, -489)).toHaveLength(0);
     expect(near(-4421, -2451)).toHaveLength(0);
+    // The flyover at the Unity Roundabout, near Challenge, comes from the overrides: OSM doesn't have it.
+    expect(near(197, -504)).toHaveLength(2);
   });
 
   it('covers the whole city box', () => {
