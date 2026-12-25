@@ -219,7 +219,15 @@ async function boot(): Promise<void> {
     },
     furnish: (k, area, c, r) => {
       const f = furnishTile(
-        { zone, roads, islands, solid, size: tiles.size, area: (cc, rr) => streamer.area(cc, rr) },
+        {
+          zone,
+          roads,
+          islands,
+          fly: flyovers,
+          solid,
+          size: tiles.size,
+          area: (cc, rr) => streamer.area(cc, rr),
+        },
         area,
         c,
         r,

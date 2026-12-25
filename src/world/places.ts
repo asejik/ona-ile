@@ -151,10 +151,8 @@ export async function bakePlaces(
   const islands = roundaboutIslands(zone);
   const terrain = new Terrain(zone.terrain ?? zone.terrainGrid, tiles.size, new Channels(zone.rivers));
   const bridges = findBridges(zone, (x, y) => terrain.cutAt(x, y));
-  const solid = new Obstacles(zone, [
-    ...riverObstacles(zone, bridges, kekeRadius),
-    ...new Flyovers(zone).ground,
-  ]);
+  const fly = new Flyovers(zone);
+  const solid = new Obstacles(zone, [...riverObstacles(zone, bridges, kekeRadius), ...fly.ground]);
   const props = new Obstacles({ roundabouts: [] });
   const streamer: TileStreamer<void> = new TileStreamer(
     tiles,
@@ -167,6 +165,7 @@ export async function bakePlaces(
           zone,
           roads,
           islands,
+          fly,
           solid,
           size: tiles.size,
           area: (cc: number, rr: number) => streamer.area(cc, rr),

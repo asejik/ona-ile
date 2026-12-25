@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Obstacles, areaPolygons } from '../../src/world/collision';
+import { Flyovers } from '../../src/world/flyovers';
 import { furnishTile } from '../../src/world/furnish';
 import { roundaboutIslands } from '../../src/world/props';
 import { RoadNetwork } from '../../src/world/roads';
@@ -11,6 +12,7 @@ import { realTiles, realZone } from './fixtures';
 const index = parseZone(JSON.parse(zoneJson));
 const tiles = realTiles();
 const size = index.tiles!.size;
+const fly = new Flyovers(index);
 
 describe('tile geometry (Map C1)', () => {
   it('measures the distance to a tile and finds the tiles near a point', () => {
@@ -74,7 +76,7 @@ describe('furnishing a tile', () => {
     }
     return (c: number, r: number) =>
       furnishTile(
-        { zone: index, roads, islands, solid, size, area: (cc, rr) => loaded.get(tileKey(cc, rr)) },
+        { zone: index, roads, islands, fly, solid, size, area: (cc, rr) => loaded.get(tileKey(cc, rr)) },
         tiles.get(tileKey(c, r))!,
         c,
         r,
@@ -241,7 +243,7 @@ describe('kiosks and filling stations', () => {
     const area = (c: number, r: number) => tiles.get(tileKey(c, r));
     for (const [k, a] of tiles) {
       const [c, r] = k.split(',').map(Number) as [number, number];
-      const f = furnishTile({ zone: index, roads, islands, solid, size, area }, a, c, r);
+      const f = furnishTile({ zone: index, roads, islands, fly, solid, size, area }, a, c, r);
       for (const kk of f.kiosks) {
         const x = (kk.poly[0]! + kk.poly[4]!) / 2;
         const y = (kk.poly[1]! + kk.poly[5]!) / 2;

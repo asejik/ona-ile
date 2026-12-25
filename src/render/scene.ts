@@ -176,8 +176,8 @@ export function createScene(
 
   const stopTex = signalTexture('stop');
   const goTex = signalTexture('go');
-  const wardenModels: WardenModel[] = world.wardens.map((_, i) => {
-    const m = wardenModel(i, stopTex, goTex);
+  const wardenModels: WardenModel[] = world.wardens.map((w, i) => {
+    const m = wardenModel(i, stopTex, goTex, terrain.heightAt(w.x, w.y, 1) > terrain.heightAt(w.x, w.y));
     scene.add(m.group);
     return m;
   });

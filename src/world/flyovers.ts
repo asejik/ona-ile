@@ -176,6 +176,16 @@ export class Flyovers {
     return best;
   }
 
+  /** Is any deck or ramp overhead within `m` metres of (x, y)? For things too tall to stand under one. */
+  over(x: number, y: number, m: number): boolean {
+    if (this.riseAt(x, y) > 0) return true;
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      if (this.riseAt(x + Math.cos(a) * m, y + Math.sin(a) * m) > 0) return true;
+    }
+    return false;
+  }
+
   /** How far above the ground something on `level` (0 the ground, 1 the deck) stands at (x, y). */
   lift(x: number, y: number, level: number): number {
     const r = this.riseAt(x, y);
