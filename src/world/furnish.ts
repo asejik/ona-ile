@@ -5,17 +5,30 @@
  */
 import type { Obstacles } from './collision';
 import type { Flyovers } from './flyovers';
-import { circlePolygon, placeKiosks, realTrees, type Island, type Kiosk, type Tree } from './props';
+import {
+  circlePolygon,
+  hashRandom,
+  placeKiosks,
+  realTrees,
+  type Island,
+  type Kiosk,
+  type Region,
+  type Tree,
+} from './props';
 import type { RoadNetwork } from './roads';
+import { placeStalls, stallSeller, type Stall, type Stand } from './roadside';
 import { placeSignPosts, type SignPost } from './signs';
 import type { Zone, ZoneArea, ZoneJunction } from './zone';
 
 export interface Furnished {
   area: ZoneArea;
   kiosks: Kiosk[];
+  /** Traders' tables, and the people who sell at them and at the kiosks (REAL-2). */
+  stalls: Stall[];
+  sellers: Stand[];
   posts: SignPost[];
   trees: Tree[];
-  /** The kiosks and poles as solid polygons. */
+  /** The kiosks, tables and poles as solid polygons. */
   solid: number[][];
 }
 
@@ -39,6 +52,11 @@ const POST_TREE_CLEAR = 1.1;
 const POST_DECK_CLEAR = 2.5;
 const TREE_DECK_CLEAR = 2.5;
 const KIOSK_DECK_CLEAR = 1.5;
+
+const middle = (poly: readonly number[]) => ({
+  x: (poly[0]! + poly[4]!) / 2,
+  y: (poly[1]! + poly[5]!) / 2,
+});
 
 export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, row: number): Furnished {
   const { zone, roads, islands, fly, solid, size } = ctx;
@@ -64,12 +82,27 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
   const junctions: ZoneJunction[] = [];
   for (let dc = -1; dc <= 1; dc++)
     for (let dr = -1; dr <= 1; dr++) junctions.push(...(ctx.area(col + dc, row + dr)?.junctions ?? []));
-  const kiosks = placeKiosks(
+  const kiosksIn = (r: Region) =>
+    placeKiosks(
+      roads,
+      (x, y) => solid.collide(x, y, 1.5).hit || onForecourt(x, y) || fly.over(x, y, KIOSK_DECK_CLEAR),
+      r,
+      junctions,
+      trunks,
+    );
+  const kiosks = kiosksIn(region);
+  const m = 8;
+  const around = { x0: region.x0 - m, y0: region.y0 - m, x1: region.x1 + m, y1: region.y1 + m };
+  const stalls = placeStalls(
     roads,
-    (x, y) => solid.collide(x, y, 1.5).hit || onForecourt(x, y) || fly.over(x, y, KIOSK_DECK_CLEAR),
+    (x, y, r) =>
+      solid.collide(x, y, r).hit ||
+      onForecourt(x, y) ||
+      fly.over(x, y, KIOSK_DECK_CLEAR) ||
+      nearTree(x, y, r + 0.4),
     region,
     junctions,
-    trunks,
+    kiosksIn(around).map((k) => middle(k.poly)),
   );
   const posts = placeSignPosts(
     { roundabouts: zone.roundabouts, junctions: area.junctions },
@@ -80,11 +113,31 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
     (x, y) => fly.over(x, y, POST_DECK_CLEAR),
   );
   const trees = realTrees(area, (x, y) => solid.collide(x, y, 0.8).hit || fly.over(x, y, TREE_DECK_CLEAR));
+  const sellers = stalls.map(stallSeller);
+  for (const k of kiosks) {
+    // Two kiosks in three have their seller out beside them, facing the road.
+    const { x, y } = middle(k.poly);
+    const look = hashRandom(Math.round(x * 10), Math.round(y * 10), 0x71);
+    if (look < 0.33) continue;
+    const [ax, ay, bx, by] = k.poly as [number, number, number, number];
+    const len = Math.hypot(bx - ax, by - ay);
+    const [ux, uy] = [(bx - ax) / len, (by - ay) / len];
+    const [sx, sy] = [x + ux * (len / 2 + 0.6), y + uy * (len / 2 + 0.6)];
+    const out = roads.nearest(x - uy, y + ux).dist < roads.nearest(x + uy, y - ux).dist ? 1 : -1;
+    if (solid.collide(sx, sy, 0.35).hit || nearTree(sx, sy, 0.6) || roads.nearest(sx, sy).dist < 1) continue;
+    sellers.push({ x: sx, y: sy, h: Math.atan2(ux * out, -uy * out), look: (look * 7919) % 1 });
+  }
   return {
     area,
     kiosks,
+    stalls,
+    sellers,
     posts,
     trees,
-    solid: [...kiosks.map((k) => k.poly), ...posts.map((p) => circlePolygon(p.x, p.y, 0.25, 6))],
+    solid: [
+      ...kiosks.map((k) => k.poly),
+      ...stalls.map((s) => s.poly),
+      ...posts.map((p) => circlePolygon(p.x, p.y, 0.25, 6)),
+    ],
   };
 }

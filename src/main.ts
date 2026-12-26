@@ -7,7 +7,15 @@ import { crashReportsAllowed, loadConsent } from './platform/consent';
 import { reportError, startCrashReporting } from './platform/crash';
 import { configUrl, PLATFORM } from './platform/native';
 import { createSaveStore } from './platform/save';
-import { createPeople, isCrossing, keepPeopleNear, stepPeople, type PeopleWorld } from './sim/people';
+import {
+  createPeople,
+  isCrossing,
+  keepPeopleNear,
+  stepPeople,
+  type PeopleWorld,
+  type Person,
+} from './sim/people';
+import { createHawkers, createWaiting, standAt, stepHawkers } from './sim/standing';
 import { QUALITY, effectiveQuality, loadSettings, saveSettings } from './platform/settings';
 import { browserStore } from './platform/storage';
 import { createMarkers } from './render/markers';
@@ -67,6 +75,8 @@ interface DebugHandle {
   /** Traffic and warden state, for tests. */
   traffic?: number;
   /** Map C2b: where the other vehicles are, for tests. */
+  /** Sellers, people waiting and hawkers in sight (REAL-2), for tests. */
+  standing?: { x: number; y: number; load: boolean }[];
   /** People on foot (REAL-2), for tests. */
   people?: { x: number; y: number; crossing: boolean }[];
   cars?: [number, number][];
@@ -198,6 +208,8 @@ async function boot(): Promise<void> {
   /** Tiles furnished but not yet built, nearest first when built (a step or more a frame). */
   const meshQueue = new Set<string>();
   let treesChanged = false;
+  /** The sellers of each furnished tile (REAL-2). */
+  const sellers = new Map<string, Person[]>();
   const streamer: TileStreamer<Furnished> = new TileStreamer(tiles, streamRadii(quality.fogFar), {
     fetch: async (c, r) => {
       const res = await fetch(tileUrl(ZONE_URL, c, r, tiles.v));
@@ -241,6 +253,10 @@ async function boot(): Promise<void> {
       );
       props.addGroup(k, f.solid);
       furnished.set(k, f);
+      sellers.set(
+        k,
+        f.sellers.map((s) => standAt(s)),
+      );
       meshQueue.add(k);
       treesChanged = true;
       return f;
@@ -248,6 +264,7 @@ async function boot(): Promise<void> {
     unfurnish: (k) => {
       props.removeGroup(k);
       furnished.delete(k);
+      sellers.delete(k);
       meshQueue.delete(k);
       if (building?.k === k) building = null;
       sceneRef?.removeTile(k);
@@ -356,6 +373,7 @@ async function boot(): Promise<void> {
     return true;
   };
   const furnishedTrees = (): Tree[] => [...furnished.values()].flatMap((f) => f.trees);
+  const stalls = () => [...furnished.values()].flatMap((f) => f.stalls);
   const signPosts = () => [...furnished.values()].flatMap((f) => f.posts);
   const start = startPose(zone, roads);
   // C3b: the tiles around the start; the rest load behind the title screen. Without the story's places in the
@@ -378,6 +396,14 @@ async function boot(): Promise<void> {
   const { spots, workshop, challenges } = zone.places
     ? readPlaces(zone.places, roads)
     : findPlaces(zone, roads, CHALLENGES, (x, y, r) => collide(x, y, r).hit);
+  // REAL-2: those who stay by one place: the tiles' sellers, people waiting at the stops, and hawkers at the wardens.
+  const waiting = createWaiting(spots, pavement, peopleRand);
+  const hawkers = createHawkers(wardens, pavement, quality.hawkers, peopleRand);
+  const standingAround = (x: number, y: number): Person[] =>
+    [...sellers.values(), waiting, hawkers.map((h) => h.person)].flatMap((list) =>
+      list.filter((p) => Math.hypot(p.x - x, p.y - y) < quality.fogFar),
+    );
+  let standingNear: Person[] = [];
   // REAL-5: kept clear of every stop, so nobody waits (or finishes a challenge) beside a hole.
   const potholes = new Potholes(
     [],
@@ -409,7 +435,7 @@ async function boot(): Promise<void> {
   const scene = createScene(
     $<HTMLCanvasElement>('gl'),
     zone,
-    { wardens, npcs, people, terrain },
+    { wardens, npcs, people, standing: () => standingNear, terrain },
     { detail: quality, trees: quality.trees, reducedMotion },
     rand,
   );
@@ -470,6 +496,7 @@ async function boot(): Promise<void> {
   streamer.update(player.x, player.y);
   for (const [c, r] of tilesNear(player.x, player.y, tiles.size, tiles.size)) buildTile(tileKey(c, r));
   scene.setTrees(furnishedTrees());
+  scene.setStalls(stalls());
   treesChanged = false;
   scene.setPotholes(potholes.list);
   potholesChanged = false;
@@ -672,6 +699,7 @@ async function boot(): Promise<void> {
     if (treesChanged) {
       treesChanged = false;
       scene.setTrees(furnishedTrees());
+      scene.setStalls(stalls());
     }
     if (potholesChanged) {
       potholesChanged = false;
@@ -715,6 +743,9 @@ async function boot(): Promise<void> {
       );
       if (ring) keepTrafficNear(npcs, ring, roads, zone.nodes, player, rand);
       const keke = { x: player.x, y: player.y, h: player.h, v: player.v, level: up };
+      stepHawkers(hawkers, peopleRand);
+      standingNear = standingAround(player.x, player.y);
+      stepPeople(standingNear, pavement, keke, npcs, dt, peopleRand);
       stepPeople(people, pavement, keke, npcs, dt, peopleRand);
       keepPeopleNear(people, pavement, peopleRing, keke, peopleRand);
       ride.update(dt, player, step.onRoad);
@@ -768,6 +799,11 @@ async function boot(): Promise<void> {
   Object.defineProperty(window.__ona, 'people', {
     configurable: true,
     get: () => people.map((p) => ({ x: p.x, y: p.y, crossing: isCrossing(p) })),
+  });
+  // ... and the sellers, people waiting and hawkers near enough to be seen.
+  Object.defineProperty(window.__ona, 'standing', {
+    configurable: true,
+    get: () => standingNear.map((p) => ({ x: p.x, y: p.y, load: p.load === true })),
   });
   // R3b: the keke's level (1 up on a flyover's deck), for tests.
   Object.defineProperty(window.__ona, 'level', { configurable: true, get: () => level.level });

@@ -151,6 +151,8 @@ export interface Region {
 
 /** No kiosk within this of a junction: the corner belongs to its street name post (signs.ts walks out 16 m). */
 export const KIOSK_JUNCTION_CLEAR = 19;
+/** Kiosks stand along roads from 8 m wide (M5c; the prototype's 10 m left Tanke and Fate Road without any). */
+const KIOSK_ROAD_HW = 4;
 /** No kiosk with a tree trunk this close to its middle. */
 const KIOSK_TREE_CLEAR = 2;
 
@@ -181,7 +183,7 @@ export function placeKiosks(
   const [rx0, ry0, rx1, ry1] = [region.x0 - reach, region.y0 - reach, region.x1 + reach, region.y1 + reach];
   for (const si of roads.segmentsNear(rx0, ry0, rx1, ry1)) {
     const s = roads.segments[si]!;
-    if (s.hw < 5) continue;
+    if (s.hw < KIOSK_ROAD_HW) continue;
     if (
       Math.max(s.ax, s.bx) < rx0 ||
       Math.min(s.ax, s.bx) > rx1 ||

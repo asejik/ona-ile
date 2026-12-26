@@ -222,6 +222,48 @@ export function walkerParts(wrapper: boolean): { parts: Part[]; swings: (Swing |
   return { parts: all.map(([p]) => p), swings: all.map(([, s]) => s) };
 }
 
+/** A shallow basin of goods (TINT2) carried on the head; its foot is at the height a walker's head tie ends. */
+export const headTrayParts = (): Part[] => [
+  [new THREE.CylinderGeometry(0.3, 0.2, 0.12, 9), '#B9BDC1', 0, 1.83, 0],
+  [new THREE.SphereGeometry(0.13, 6, 3), TINT2, 0.1, 1.92, 0.09],
+  [new THREE.SphereGeometry(0.13, 6, 3), TINT2, -0.12, 1.92, 0.05],
+  [new THREE.SphereGeometry(0.13, 6, 3), TINT2, 0.03, 1.93, -0.13],
+];
+
+/** The table every trader has: +x faces the road. Goods in TINT2. */
+const tableParts = (): Part[] => [
+  [BOX(0.7, 0.06, 1.5), '#8A6239', 0, 0.74, 0],
+  [BOX(0.6, 0.71, 0.06), '#6E4C2B', 0, 0.355, -0.68],
+  [BOX(0.6, 0.71, 0.06), '#6E4C2B', 0, 0.355, 0.68],
+  [new THREE.CylinderGeometry(0.2, 0.14, 0.14, 7), '#D9D4C7', 0.08, 0.84, -0.45],
+  [new THREE.SphereGeometry(0.17, 6, 3), TINT2, 0.08, 0.92, -0.45],
+  [BOX(0.34, 0.2, 0.4), '#A9743A', 0.05, 0.87, 0.05],
+  [BOX(0.28, 0.06, 0.34), TINT2, 0.05, 0.98, 0.05],
+  [new THREE.CylinderGeometry(0.2, 0.14, 0.14, 7), '#D9D4C7', 0.08, 0.84, 0.5],
+  [new THREE.SphereGeometry(0.17, 6, 3), TINT2, 0.08, 0.92, 0.5],
+];
+
+/** A trader's table under a big umbrella (TINT). */
+export const umbrellaStallParts = (): Part[] => [
+  ...tableParts(),
+  [new THREE.CylinderGeometry(0.03, 0.03, 2.3, 5), '#E9E4D8', -0.42, 1.15, 0],
+  [new THREE.ConeGeometry(1.25, 0.42, 8), TINT, -0.3, 2.36, 0],
+];
+
+/** A trader's table in a wooden shed: posts, a plank back painted in TINT and a sloping zinc roof. */
+export function shedStallParts(): Part[] {
+  const post = (x: number, z: number, h: number): Part => [BOX(0.08, h, 0.08), '#5E4328', x, h / 2, z];
+  return [
+    ...tableParts(),
+    post(0.5, -1, 2.25),
+    post(0.5, 1, 2.25),
+    post(-1.35, -1, 2),
+    post(-1.35, 1, 2),
+    [BOX(0.05, 1.5, 2), TINT, -1.38, 1.05, 0],
+    [BOX(2.3, 0.05, 2.4).rotateZ(0.13), '#9AA0A3', -0.4, 2.17, 0],
+  ];
+}
+
 /** STOP (white-bordered octagon) and GO (circle with an arrow) signs, as DESIGN.md §6 asks. */
 export function signalTexture(kind: 'stop' | 'go'): THREE.CanvasTexture {
   const c = document.createElement('canvas');

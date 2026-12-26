@@ -32,6 +32,10 @@ export interface Person {
   age: number;
   /** Crossing the road: where to, and seconds spent waiting for a gap (-1 once on the way). */
   cross: { to: Vec2; edge: Step; wait: number } | null;
+  /** Somebody who stays by one place (standing.ts): where, and which way they face there. */
+  post?: { x: number; y: number; h: number };
+  /** Carries a tray of goods on the head. */
+  load?: boolean;
 }
 
 /** A road to walk along: from node a to node b on one side, `off` metres from the middle. */
@@ -343,7 +347,10 @@ export function stepPeople(
     let goal: Vec2;
     let pace = p.pace;
     const c = p.cross;
-    if (c && c.wait >= 0) {
+    if (p.post) {
+      goal = [p.post.x, p.post.y];
+      if (Math.hypot(goal[0] - p.x, goal[1] - p.y) < 0.15) pace = 0;
+    } else if (c && c.wait >= 0) {
       // At the kerb, facing the road, until there is a gap.
       c.wait += dt;
       if (gap(p, c.to, keke, npcs)) c.wait = -1;
@@ -378,7 +385,8 @@ export function stepPeople(
     }
 
     const h = Math.atan2(goal[1] - p.y, goal[0] - p.x);
-    p.h += angDiff(p.h, h) * (1 - Math.exp(-7 * dt));
+    const look = p.post && pace === 0 ? p.post.h : h;
+    p.h += angDiff(p.h, look) * (1 - Math.exp(-7 * dt));
     p.v += (pace - p.v) * (1 - Math.exp(-6 * dt));
     const step = Math.min(p.v * dt, Math.hypot(goal[0] - p.x, goal[1] - p.y));
     p.x += Math.cos(h) * step;

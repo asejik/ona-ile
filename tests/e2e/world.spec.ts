@@ -17,10 +17,14 @@ test('the world has traffic, people on foot, wardens, a minimap and stays within
     stats: window.__ona.stats!,
     traffic: window.__ona.traffic!,
     people: window.__ona.people!.length,
+    standing: window.__ona.standing!,
   }));
   expect(s.traffic).toBe(QUALITY[isMobile ? 'low' : 'high'].traffic);
   // REAL-2: people on foot; a few may find no room at the start.
   expect(s.people).toBeGreaterThan(QUALITY[isMobile ? 'low' : 'high'].people * 0.9);
+  // ... with sellers, people waiting at the stops, and a hawker or two at the warden's roundabout.
+  expect(s.standing.length).toBeGreaterThan(10);
+  expect(s.standing.some((p) => p.load)).toBe(true);
   // PRD performance budget: at most 150 draw calls and 300k triangles on screen.
   expect(s.stats.calls).toBeGreaterThan(0);
   expect(s.stats.calls).toBeLessThanOrEqual(150);

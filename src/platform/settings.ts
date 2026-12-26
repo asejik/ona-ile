@@ -73,6 +73,8 @@ export const QUALITY: Record<
     traffic: number;
     /** People on foot around the keke (REAL-2). */
     people: number;
+    /** Hawkers at each warden's roundabout. */
+    hawkers: number;
     shadowMap: number;
     maxPixelRatio: number;
     fogFar: number;
@@ -83,6 +85,7 @@ export const QUALITY: Record<
     trees: 520,
     traffic: 30,
     people: 40,
+    hawkers: 2,
     shadowMap: 1024,
     maxPixelRatio: 1.5,
     fogFar: 300,
@@ -92,6 +95,7 @@ export const QUALITY: Record<
     trees: 700,
     traffic: 45,
     people: 70,
+    hawkers: 3,
     shadowMap: 1024,
     maxPixelRatio: 1.75,
     fogFar: 360,
@@ -101,6 +105,7 @@ export const QUALITY: Record<
     trees: 900,
     traffic: 60,
     people: 100,
+    hawkers: 4,
     shadowMap: 2048,
     maxPixelRatio: 2,
     fogFar: 420,
