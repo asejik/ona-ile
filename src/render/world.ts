@@ -8,8 +8,8 @@ import { KIOSK_COLOURS, TREE_GREENS } from '../world/props';
 import type { RoadNetwork } from '../world/roads';
 import type { Terrain } from '../world/terrain';
 import { densify, lineDist, offsetLine, PARAPET as BRIDGE_PARAPET, type Bridge } from '../world/rivers';
-import { FLY_DECK, PILLAR_HALF, type Flyovers } from '../world/flyovers';
-import { KERB_H, KERB_W, MEDIAN_H, MEDIAN_W, onDeck } from '../world/kerbs';
+import { FLY_DECK, FLY_LOW, PILLAR_HALF, type Flyovers } from '../world/flyovers';
+import { KERB_H, KERB_W, MEDIAN_H, MEDIAN_W, onDeck, type KerbPiece } from '../world/kerbs';
 import { COVER_RANGE, coverTintBytes } from '../world/cover';
 import {
   CANOPY_FASCIA,
@@ -24,6 +24,8 @@ import {
 } from '../world/landmarks';
 import { fitRect, pitchedRoof, roofKind } from '../world/roofs';
 import { TileBatch } from './batch';
+import { junctionCorners } from './corners';
+import { drape } from './drape';
 import type { CoverPatch, TerrainPatch, Zone, ZoneArea, ZoneCover, ZoneGrid } from '../world/zone';
 
 type Pt = readonly [number, number];
@@ -36,6 +38,10 @@ const col = (hex: string) => new THREE.Color(hex);
 const UP = new THREE.Vector3(0, 1, 0);
 /** A straight road piece may stray this far (metres) from the ground under it before it is split. */
 const ROAD_FIT = 0.01;
+/** Junction corners lie just under the asphalt of the roads they join (metres). */
+const CORNER_LIFT = 0.036;
+/** The main roads' asphalt stands this far above the ground (metres). */
+const ROAD_SURFACE = 0.052;
 /** Roads this wide or wider (tertiary and up) have open concrete drains along both sides. */
 const GUTTER_ROAD_W = 8;
 
@@ -240,14 +246,18 @@ export function buildGroundTile(
   return mesh;
 }
 
-/** Road layers, bottom to top, each with how far its polygons are pulled towards the camera. */
+/**
+ * Road layers, bottom to top, each with its height above the ground (metres). They lie exactly on the ground
+ * (see drape), so these heights alone keep them in order: pulling them towards the camera instead would draw
+ * them over the kerbs, medians and wheels standing on them, more so the further away.
+ */
 const ROAD_LAYERS = [
-  ['sh', -1],
-  ['gc', -1.33],
-  ['gd', -1.66],
-  ['mn', -2],
-  ['mj', -3],
-  ['da', -4],
+  ['sh', 0.01],
+  ['gc', 0.02],
+  ['gd', 0.03],
+  ['mn', 0.043],
+  ['mj', ROAD_SURFACE],
+  ['da', 0.065],
 ] as const;
 type RoadLayer = (typeof ROAD_LAYERS)[number][0];
 
@@ -260,17 +270,11 @@ export interface RoadLayers {
 
 export function createRoadLayers(): RoadLayers {
   const batches = ROAD_LAYERS.map(
-    ([k, off]) =>
+    ([k]) =>
       [
         k,
         new TileBatch(
-          new THREE.MeshLambertMaterial({
-            vertexColors: true,
-            side: THREE.DoubleSide,
-            polygonOffset: true,
-            polygonOffsetFactor: off,
-            polygonOffsetUnits: off,
-          }),
+          new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
           1 << 15,
           `roads-${k}`,
         ),
@@ -362,6 +366,43 @@ export function roadsByTile(
   return { roads, nodes };
 }
 
+/** Side roads turn the main roads' darker asphalt colour over this distance (metres) from where they meet. */
+const BLEND_FROM = 25;
+const BLEND_TO = 55;
+/** Roads this wide or wider are main roads: dark asphalt and centre dashes. */
+const MAJOR_W = 10;
+/** Edges of two roads closer than this (metres) have asphalt between them, not a sliver of earth. */
+const SEAM = 2.6;
+
+/** How far each road node is from a main road along the side roads, up to BLEND_TO: worked out once. */
+const majorDistances = new WeakMap<RoadNetwork, Float32Array>();
+function toMajor(roads: RoadNetwork): Float32Array {
+  let dist = majorDistances.get(roads);
+  if (dist) return dist;
+  dist = new Float32Array(roads.adjacency.length).fill(Infinity);
+  let front: number[] = [];
+  roads.adjacency.forEach((edges, i) => {
+    if (!edges.some((e) => e.w >= MAJOR_W)) return;
+    dist![i] = 0;
+    front.push(i);
+  });
+  while (front.length) {
+    const next: number[] = [];
+    for (const i of front) {
+      for (const e of roads.adjacency[i]!) {
+        const d = dist[i]! + e.len;
+        if (d < dist[e.to]! && d < BLEND_TO) {
+          dist[e.to] = d;
+          next.push(e.to);
+        }
+      }
+    }
+    front = next;
+  }
+  majorDistances.set(roads, dist);
+  return dist;
+}
+
 /**
  * Map C2a: the road ribbons of tile (col, row), in layers: dusty shoulders, open concrete gutters along main
  * roads, minor and major asphalt, white centre dashes on major roads. Each road is laid out whole (so the
@@ -378,88 +419,100 @@ export function buildRoadTile(
   roadIds: readonly number[],
   nodeIds: readonly number[],
 ): Record<RoadLayer, Buffers> {
-  const layers = {
-    sh: { p: [], c: [] },
-    mn: { p: [], c: [] },
-    mj: { p: [], c: [] },
-    da: { p: [], c: [] },
-    gc: { p: [], c: [] },
-    gd: { p: [], c: [] },
-  } as Record<RoadLayer, Buffers>;
+  const layers = Object.fromEntries(ROAD_LAYERS.map(([k]) => [k, { p: [], c: [] }])) as unknown as Record<
+    RoadLayer,
+    Buffers
+  >;
+  const height = Object.fromEntries(ROAD_LAYERS) as Record<RoadLayer, number>;
   const cMaj = col('#4B4845');
   const cMin = col('#6A625A');
   const cSh = col('#A87D58');
   const cDa = col('#EFE7D3');
   const cGutter = col('#A29D94');
   const cDrain = col('#4A4641');
-  // Every vertex sits `y` above the ground at its own spot, so the roads follow the hills (R3b: a flyover's
-  // road is on its deck, a level up).
-  let level = 0;
-  const g = (p: Pt) => terrain.heightAt(p[0], p[1], level);
-  const tri = (t: Buffers, c: THREE.Color, a: Pt, b: Pt, d: Pt, y: number) => {
-    t.p.push(a[0], y + g(a), -a[1], b[0], y + g(b), -b[1], d[0], y + g(d), -d[1]);
-    for (let k = 0; k < 3; k++) t.c.push(c.r, c.g, c.b);
+  type Paint = THREE.Color | ((p: Pt) => THREE.Color);
+  // Every shape lies on the ground at its layer's height, so the roads follow the hills (R3b: a flyover's road
+  // is on its deck, a level up).
+  let level: 0 | 1 = 0;
+  // A ground road stays on the ground where a ramp's foot overlaps it: climbing onto the foot at its edge, it
+  // would stick out of the road beside it.
+  const surface = (p: Pt) => (level ? terrain.heightAt(p[0], p[1], 1) : terrain.underFlyover(p[0], p[1]));
+  const shape = (k: RoadLayer, c: Paint, outline: readonly Pt[], y = height[k]) => {
+    const t = layers[k];
+    // Counter-clockwise, so it faces up: a face seen from behind is lit from below, and black.
+    const poly = turn(outline) < 0 ? [...outline].reverse() : outline;
+    drape(poly, terrain.grid, (piece) => {
+      const top = piece.map((q) => y + surface(q));
+      const paint = piece.map((q) => (typeof c === 'function' ? c(q) : c));
+      for (let i = 2; i < piece.length; i++) {
+        for (const v of [0, i - 1, i]) {
+          t.p.push(piece[v]![0], top[v]!, -piece[v]![1]);
+          t.c.push(paint[v]!.r, paint[v]!.g, paint[v]!.b);
+        }
+      }
+    });
   };
   const inTile = (a: Pt, b: Pt) =>
     Math.floor((a[0] + b[0]) / 2 / size) === tileCol && Math.floor((a[1] + b[1]) / 2 / size) === tileRow;
-  /** A band from offset `lo` to `hw` across the centre line (left is positive); centred by default. */
-  const ribbon = (t: Buffers, pts: Pt[], own: boolean[], hw: number, y: number, c: THREE.Color, lo = -hw) => {
+  /** The way across the road at each point (left is positive), mitred at the bends. */
+  const across = (pts: Pt[], first?: Pt, last?: Pt): Pt[] => {
     const n = pts.length;
-    const L: Pt[] = [];
-    const R: Pt[] = [];
-    // R2: a closed road (a roundabout's ring) is mitred where its ends meet too, so the seam leaves no notch.
-    const closed = n > 3 && pts[0]![0] === pts[n - 1]![0] && pts[0]![1] === pts[n - 1]![1];
-    for (let i = 0; i < n; i++) {
-      const p = pts[i]!;
-      const before = i > 0 ? i - 1 : closed ? n - 2 : -1;
-      const after = i < n - 1 ? i + 1 : closed ? 1 : -1;
+    return pts.map((p, i) => {
+      const before = i > 0 ? pts[i - 1] : first;
+      const after = i < n - 1 ? pts[i + 1] : last;
       let nx = 0;
       let ny = 0;
-      if (before >= 0) {
-        const q = pts[before]!;
-        const l = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1;
-        nx += -(p[1] - q[1]) / l;
-        ny += (p[0] - q[0]) / l;
-      }
-      if (after >= 0) {
-        const q = pts[after]!;
-        const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
-        nx += -(q[1] - p[1]) / l;
-        ny += (q[0] - p[0]) / l;
+      let ax = 0;
+      let ay = 0;
+      for (const [a, b] of [
+        [before, p],
+        [p, after],
+      ]) {
+        if (!a || !b) continue;
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        ax = -(b[1] - a[1]) / l;
+        ay = (b[0] - a[0]) / l;
+        nx += ax;
+        ny += ay;
       }
       const l = Math.hypot(nx, ny) || 1;
       nx /= l;
       ny /= l;
-      let m = 1;
-      if (before >= 0 && after >= 0) {
-        const q = pts[after]!;
-        const ll = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
-        m = 1 / Math.max(0.55, (-(q[1] - p[1]) / ll) * nx + ((q[0] - p[0]) / ll) * ny);
+      const m = before && after ? 1 / Math.max(0.55, ax * nx + ay * ny) : 1;
+      return [nx * m, ny * m];
+    });
+  };
+  /** A band from offset `lo` to `hi` across the centre line, along the pieces in this tile that `keep` allows. */
+  const ribbon = (
+    k: RoadLayer,
+    pts: Pt[],
+    way: Pt[],
+    own: boolean[],
+    lo: number,
+    hi: number,
+    c: (i: number) => Paint,
+    keep?: boolean[],
+  ) => {
+    const at = (i: number, o: number): Pt => [pts[i]![0] + way[i]![0] * o, pts[i]![1] + way[i]![1] * o];
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (!own[i] || (keep && !keep[i])) continue;
+      const [a, b, d, e] = [at(i, lo), at(i + 1, lo), at(i + 1, hi), at(i, hi)];
+      const turns = [turn([a, b, d]), turn([b, d, e]), turn([d, e, a]), turn([e, a, b])];
+      if (turns.every((v) => v >= 0) || turns.every((v) => v <= 0)) shape(k, c(i), [a, b, d, e]);
+      else {
+        shape(k, c(i), [a, b, d]);
+        shape(k, c(i), [a, d, e]);
       }
-      L.push([p[0] + nx * hw * m, p[1] + ny * hw * m]);
-      R.push([p[0] + nx * lo * m, p[1] + ny * lo * m]);
-    }
-    for (let i = 0; i < n - 1; i++) {
-      if (!own[i]) continue;
-      tri(t, c, L[i]!, R[i]!, R[i + 1]!, y);
-      tri(t, c, L[i]!, R[i + 1]!, L[i + 1]!, y);
     }
   };
-  const disc = (t: Buffers, x: number, y: number, r: number, h: number, c: THREE.Color) => {
-    for (let i = 0; i < 16; i++) {
-      const a0 = (i / 16) * Math.PI * 2;
-      const a1 = ((i + 1) / 16) * Math.PI * 2;
-      tri(
-        t,
-        c,
-        [x, y],
-        [x + Math.cos(a0) * r, y + Math.sin(a0) * r],
-        [x + Math.cos(a1) * r, y + Math.sin(a1) * r],
-        h,
-      );
-    }
+  const disc = (k: RoadLayer, x: number, y: number, r: number, c: THREE.Color) => {
+    const edge = Array.from({ length: 16 }, (_, i): Pt => {
+      const a = (i / 16) * Math.PI * 2;
+      return [x + Math.cos(a) * r, y + Math.sin(a) * r];
+    });
+    shape(k, c, edge);
   };
-  const dashes = (t: Buffers, pts: Pt[], own: boolean[], y: number) => {
+  const dashes = (pts: Pt[], own: boolean[]) => {
     let acc = 0;
     for (let i = 0; i < pts.length - 1; i++) {
       const [ax, ay] = pts[i]!;
@@ -474,46 +527,147 @@ export function buildRoadTile(
         const nx = -uy * 0.12;
         const ny = ux * 0.12;
         for (let s = (7 - (acc % 7)) % 7; s + 3 <= len; s += 7) {
-          const a: Pt = [ax + ux * s + nx, ay + uy * s + ny];
-          const b: Pt = [ax + ux * s - nx, ay + uy * s - ny];
-          const c2: Pt = [ax + ux * (s + 3) - nx, ay + uy * (s + 3) - ny];
-          const d: Pt = [ax + ux * (s + 3) + nx, ay + uy * (s + 3) + ny];
-          tri(t, cDa, a, b, c2, y);
-          tri(t, cDa, a, c2, d, y);
+          shape('da', cDa, [
+            [ax + ux * s + nx, ay + uy * s + ny],
+            [ax + ux * s - nx, ay + uy * s - ny],
+            [ax + ux * (s + 3) - nx, ay + uy * (s + 3) - ny],
+            [ax + ux * (s + 3) + nx, ay + uy * (s + 3) + ny],
+          ]);
         }
       }
       acc += len;
     }
   };
+  const near = toMajor(roads);
+  const lifted = (p: Pt) => terrain.heightAt(p[0], p[1], 1) - terrain.underFlyover(p[0], p[1]);
+  const asphalt = (d: number): THREE.Color =>
+    cMaj.clone().lerp(cMin, Math.min(1, Math.max(0, (d - BLEND_FROM) / (BLEND_TO - BLEND_FROM))));
+  /** The next point along, where the road carries straight on as another road, so the two join without a notch. */
+  const beyond = (node: number, from: number): Pt | undefined => {
+    const edges = roads.adjacency[node]!;
+    const on = edges.length === 2 ? edges.find((e) => e.to !== from) : undefined;
+    return on && zone.nodes[on.to];
+  };
   for (const ri of roadIds) {
     const r = zone.roads[ri]!;
     level = r.rise ? 1 : 0;
-    // Pieces in this tile follow the ground; the rest only shape the corners at its edge.
-    const cut = splitAtTiles(
-      r.p.map((i) => zone.nodes[i]!),
-      size,
-    );
-    const pts: Pt[] = [cut[0]!];
+    const major = r.w >= MAJOR_W;
+    // Pieces in this tile, with how far each point is from a main road; the rest only shape the corners.
+    const pts: Pt[] = [zone.nodes[r.p[0]!]!];
     const own: boolean[] = [];
-    for (let i = 1; i < cut.length; i++) {
-      const mine = inTile(cut[i - 1]!, cut[i]!);
-      const piece = mine ? followGround([cut[i - 1]!, cut[i]!], terrain, level) : [cut[i - 1]!, cut[i]!];
-      for (let k = 1; k < piece.length; k++) {
-        pts.push(piece[k]!);
-        own.push(mine);
+    const far: number[] = [near[r.p[0]!]!];
+    for (let i = 1; i < r.p.length; i++) {
+      const a = zone.nodes[r.p[i - 1]!]!;
+      const b = zone.nodes[r.p[i]!]!;
+      const [da, db] = [near[r.p[i - 1]!]!, near[r.p[i]!]!];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const cutAt = splitAtTiles([a, b], size);
+      for (let j = 1; j < cutAt.length; j++) {
+        const mine = inTile(cutAt[j - 1]!, cutAt[j]!);
+        let piece: Pt[] = [cutAt[j - 1]!, cutAt[j]!];
+        if (mine && !major && Math.min(da, db) < BLEND_TO) piece = steps(piece[0]!, piece[1]!, 12);
+        if (mine && (level || onBridge(piece, terrain))) piece = followGround(piece, terrain, level);
+        for (const p of piece.slice(1)) {
+          const s = Math.hypot(p[0] - a[0], p[1] - a[1]);
+          pts.push(p);
+          own.push(mine);
+          far.push(Math.min(da + s, db + len - s));
+        }
       }
     }
+    const n = pts.length;
+    // R2: a closed road (a roundabout's ring) is mitred where its ends meet too, so the seam leaves no notch.
+    const closed = n > 3 && r.p[0] === r.p[r.p.length - 1];
+    const first = closed ? pts[n - 2] : beyond(r.p[0]!, r.p[1]!);
+    const last = closed ? pts[1] : beyond(r.p[r.p.length - 1]!, r.p[r.p.length - 2]!);
+    const way = across(pts, first, last);
     const hw = r.w / 2;
-    const major = r.w >= 10;
-    ribbon(layers.sh, pts, own, hw + 1.3, 0.012, cSh);
-    ribbon(major ? layers.mj : layers.mn, pts, own, hw, major ? 0.036 : 0.03, major ? cMaj : cMin);
-    if (major && !r.rb) dashes(layers.da, pts, own, 0.05);
-    // Open concrete drains line both sides of the main roads; side roads' asphalt covers them at junctions.
-    if (r.w >= GUTTER_ROAD_W && !r.rb) {
-      for (const s of [1, -1]) {
-        ribbon(layers.gc, pts, own, s * (hw + 1.0), 0.02, cGutter, s * (hw + 0.05));
-        ribbon(layers.gd, pts, own, s * (hw + 0.8), 0.024, cDrain, s * (hw + 0.25));
+    const paint = (i: number): Paint => {
+      if (major) return cMaj;
+      if (Math.min(far[i]!, far[i + 1]!) >= BLEND_TO) return cMin;
+      const [a, b] = [pts[i]!, pts[i + 1]!];
+      const [ex, ey] = [b[0] - a[0], b[1] - a[1]];
+      const l2 = ex * ex + ey * ey || 1;
+      const [fa, fb] = [Math.min(far[i]!, BLEND_TO), Math.min(far[i + 1]!, BLEND_TO)];
+      return (p) => {
+        const t = Math.min(1, Math.max(0, ((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / l2));
+        return asphalt(fa + (fb - fa) * t);
+      };
+    };
+    const asphaltLayer = major ? 'mj' : 'mn';
+    // No dusty shoulders on a deck or its ramps: they would lie over the road beside the ramp.
+    const down = pts.map((p) => !level || lifted(p) < 0.02);
+    ribbon(
+      'sh',
+      pts,
+      way,
+      own.map((mine, i) => mine && down[i]! && down[i + 1]!),
+      -hw - 1.3,
+      hw + 1.3,
+      () => cSh,
+    );
+    ribbon(asphaltLayer, pts, way, own, -hw, hw, paint);
+    if (major && !r.rb) dashes(pts, own);
+    if (r.w < GUTTER_ROAD_W && !(far.some((d) => d < BLEND_TO) && r.w > 7)) continue;
+    // The edges, looked at every 2 m: what lies just beyond them?
+    const fine: Pt[] = [pts[0]!];
+    const fineOwn: boolean[] = [];
+    const from: number[] = [];
+    for (let i = 1; i < n; i++) {
+      const piece = own[i - 1] ? steps(pts[i - 1]!, pts[i]!, 2) : [pts[i - 1]!, pts[i]!];
+      for (const p of piece.slice(1)) {
+        fine.push(p);
+        fineOwn.push(own[i - 1]!);
+        from.push(i - 1);
       }
+    }
+    const fineWay = across(fine, first, last);
+    const both = (a: boolean, b: boolean) => a && b;
+    /** A band along the stretches of the edge that `keep` allows, in pieces as long as the road's own. */
+    const strip = (
+      k: RoadLayer,
+      lo: number,
+      hi: number,
+      ok: boolean[],
+      keep: (a: boolean, b: boolean) => boolean,
+      c: (i: number) => Paint,
+    ) => {
+      const on = (i: number) => fineOwn[i]! && keep(ok[i]!, ok[i + 1]!);
+      for (let i = 0; i < fineOwn.length; i++) {
+        if (!on(i)) continue;
+        let j = i;
+        while (j + 1 < fineOwn.length && from[j + 1] === from[i] && on(j + 1)) j++;
+        ribbon(k, [fine[i]!, fine[j + 1]!], [fineWay[i]!, fineWay[j + 1]!], [true], lo, hi, () =>
+          c(from[i]!),
+        );
+        i = j;
+      }
+    };
+    for (const s of [1, -1]) {
+      const at = (i: number, off: number) => {
+        const [p, q] = [fine[i]!, fineWay[i]!];
+        // Low on a ramp, the roads on the ground beside it count too.
+        const on = level && lifted(p) < FLY_LOW ? undefined : level;
+        return roads.nearest(p[0] + q[0] * off * s, p[1] + q[1] * off * s, on);
+      };
+      // Another road running just alongside: asphalt up to it, so no sliver of earth is left between them.
+      const seam = fine.map((_, i) => {
+        const hit = at(i, hw + SEAM / 2);
+        if (hit.dist >= SEAM / 2 - 0.05) return false;
+        const g = roads.segments[hit.seg]!;
+        const [ex, ey] = [g.bx - g.ax, g.by - g.ay];
+        const [nx, ny] = fineWay[i]!;
+        return Math.abs(ex * nx + ey * ny) < 0.17 * Math.hypot(ex, ey) * Math.hypot(nx, ny);
+      });
+      strip(asphaltLayer, s * hw, s * (hw + SEAM / 2 + 0.1), seam, both, paint);
+      // Open concrete drains line both sides of the main roads, where there is open ground for them: not across
+      // or into another road, nor in the narrow end between two, nor up on a deck.
+      if (r.w < GUTTER_ROAD_W || r.rb) continue;
+      const room = fine.map(
+        (p, i) => at(i, hw + 0.5).dist > 0.42 && at(i, hw + 2.5).dist > 2.2 && (!level || lifted(p) < 0.02),
+      );
+      strip('gc', s * (hw + 0.05), s * (hw + 1.0), room, both, () => cGutter);
+      strip('gd', s * (hw + 0.25), s * (hw + 0.8), room, both, () => cDrain);
     }
   }
   level = 0;
@@ -521,11 +675,70 @@ export function buildRoadTile(
     const [x, y] = zone.nodes[i]!;
     const w = roads.nodeWidth[i]!;
     if (w <= 0 || roads.adjacency[i]!.length === 2) continue;
-    const major = w >= 10;
-    disc(layers.sh, x, y, w / 2 + 1.3, 0.012, cSh);
-    disc(major ? layers.mj : layers.mn, x, y, w / 2, major ? 0.036 : 0.03, major ? cMaj : cMin);
+    const major = w >= MAJOR_W;
+    disc('sh', x, y, w / 2 + 1.3, cSh);
+    disc(major ? 'mj' : 'mn', x, y, w / 2, major ? cMaj : asphalt(near[i]!));
+    for (const outline of junctionCorners(roads, zone.nodes, i)) {
+      const contour = outline.map(([u, v]) => new THREE.Vector2(u, v));
+      for (const t of THREE.ShapeUtils.triangulateShape(contour, []))
+        shape(
+          'mn',
+          (p) => asphalt(near[i]! + Math.hypot(p[0] - x, p[1] - y)),
+          t.map((k) => outline[k]!),
+          CORNER_LIFT,
+        );
+    }
   }
   return layers;
+}
+
+/** Twice the signed area of a polygon: positive when it runs counter-clockwise. */
+function turn(poly: readonly Pt[]): number {
+  let area = 0;
+  poly.forEach(([x, y], i) => {
+    const [u, v] = poly[(i + 1) % poly.length]!;
+    area += (x - poly[0]![0]) * (v - poly[0]![1]) - (u - poly[0]![0]) * (y - poly[0]![1]);
+  });
+  return area;
+}
+
+/**
+ * The top of a stretch of deck, just under the road on it. It bends where the ground grid does, as the road
+ * does (see drape): laid as flat panels, the concrete would show through the asphalt on a slope.
+ */
+function slabTop(
+  pos: number[],
+  col: number[],
+  paint: THREE.Color,
+  outline: readonly Pt[],
+  terrain: Terrain,
+  height: (p: Pt) => number,
+): void {
+  drape(outline, terrain.grid, (piece) => {
+    const top = piece.map((p) => height([p[0], p[1]]) - 0.01);
+    for (let i = 2; i < piece.length; i++) {
+      for (const v of [0, i - 1, i]) {
+        pos.push(piece[v]![0], top[v]!, -piece[v]![1]);
+        col.push(paint.r, paint.g, paint.b);
+      }
+    }
+  });
+}
+
+/** A straight line as points at most `step` metres apart. */
+function steps(a: Pt, b: Pt, step: number): Pt[] {
+  return densify(
+    [
+      [a[0], a[1]],
+      [b[0], b[1]],
+    ],
+    step,
+  );
+}
+
+/** True when any of a line stands on a bridge's deck rather than the ground. */
+function onBridge([a, b]: readonly Pt[], terrain: Terrain): boolean {
+  return steps(a!, b!, 4).some(([x, y]) => terrain.heightAt(x, y) - terrain.groundAt(x, y) > 0.005);
 }
 
 /** Wall paint seen around Ilorin, with how often each turns up: cream and off-white are the most common. */
@@ -1331,7 +1544,7 @@ export function buildBridgeTile(
       const [l0, l1, r0, r1] = [left[k - 1]!, left[k]!, right[k - 1]!, right[k]!];
       const [hl0, hl1, hr0, hr1] = [deck(l0), deck(l1), deck(r0), deck(r1)];
       // The slab: its top beside the road, its sides and its underside.
-      quad(concrete, [...l0, hl0 - 0.01], [...r0, hr0 - 0.01], [...r1, hr1 - 0.01], [...l1, hl1 - 0.01]);
+      slabTop(pos, col, concrete, [l0, r0, r1, l1], terrain, deck);
       for (const [a, c, ha, hc] of [
         [l0, l1, hl0, hl1],
         [r0, r1, hr0, hr1],
@@ -1466,7 +1679,7 @@ export function buildFlyoverTile(
       const [l0, l1, r0, r1] = [left[k - 1]!, left[k]!, right[k - 1]!, right[k]!];
       const [hl0, hl1, hr0, hr1] = [top(l0), top(l1), top(r0), top(r1)];
       // The slab: its top beside the road, its sides (down to the ground on the ramps) and its underside.
-      quad(concrete, [...l0, hl0 - 0.01], [...r0, hr0 - 0.01], [...r1, hr1 - 0.01], [...l1, hl1 - 0.01]);
+      slabTop(pos, col, concrete, [l0, r0, r1, l1], terrain, top);
       for (const [a, c, ha, hc] of [
         [l0, l1, hl0, hl1],
         [r0, r1, hr0, hr1],
@@ -1577,12 +1790,15 @@ export function buildKerbTile(
       col.push(c.r, c.g, c.b);
     }
   };
-  // On top of the road's surface (see buildRoadTile), and a little into the ground below it.
-  const SURFACE = 0.036;
   for (const [list, half, height, top] of [
     [area.kerbs, KERB_W / 2, KERB_H, paint],
     [area.medians, MEDIAN_W / 2, MEDIAN_H, grass],
   ] as const) {
+    // Where one piece carries on from another, both take the same slanted end, so they join without a notch.
+    const ends = new Map<string, KerbPiece[]>();
+    const spotOf = (x: number, y: number) => `${Math.round(x * 20)},${Math.round(y * 20)}`;
+    for (const k of list)
+      for (const e of [spotOf(k[0], k[1]), spotOf(k[2], k[3])]) ends.set(e, [...(ends.get(e) ?? []), k]);
     for (const k of list) {
       const level = onDeck(k, fly) ? 1 : 0;
       const pts = followGround(
@@ -1597,31 +1813,49 @@ export function buildKerbTile(
       const nx = (-(k[3] - k[1]) / len) * half;
       const ny = ((k[2] - k[0]) / len) * half;
       const h = pts.map((p) => terrain.heightAt(p[0], p[1], level));
-      const l = pts.map((p): Pt => [p[0] + nx, p[1] + ny]);
-      const r = pts.map((p): Pt => [p[0] - nx, p[1] - ny]);
+      const joined = [spotOf(k[0], k[1]), spotOf(k[2], k[3])].map((e) => {
+        const next = ends.get(e)!.find((o) => o !== k);
+        if (!next) return null;
+        const nl = Math.hypot(next[2] - next[0], next[3] - next[1]) || 1;
+        // The other piece's way across, turned to face the same side as this one's.
+        let [ox, oy] = [-(next[3] - next[1]) / nl, (next[2] - next[0]) / nl];
+        const dot = (ox * nx + oy * ny) / half;
+        if (Math.abs(dot) < 0.5) return null;
+        if (dot < 0) [ox, oy] = [-ox, -oy];
+        const m = half / (1 + Math.abs(dot));
+        return [(nx / half + ox) * m, (ny / half + oy) * m] as const;
+      });
+      const side = pts.map(
+        (_, i) => (i === 0 ? joined[0] : i === pts.length - 1 ? joined[1] : null) ?? [nx, ny],
+      );
+      const l = pts.map((p, i): Pt => [p[0] + side[i]![0]!, p[1] + side[i]![1]!]);
+      const r = pts.map((p, i): Pt => [p[0] - side[i]![0]!, p[1] - side[i]![1]!]);
       const lo = (i: number) => h[i]! - 0.05;
-      const hi = (i: number) => h[i]! + SURFACE + height;
+      const hi = (i: number) => h[i]! + ROAD_SURFACE + height;
       for (let i = 1; i < pts.length; i++) {
+        // Each face looks outwards: one that looks inwards is shaded by the deck under it.
         quad(
           paint,
-          [...l[i - 1]!, lo(i - 1)],
           [...l[i]!, lo(i)],
-          [...l[i]!, hi(i)],
+          [...l[i - 1]!, lo(i - 1)],
           [...l[i - 1]!, hi(i - 1)],
+          [...l[i]!, hi(i)],
         );
         quad(
           paint,
-          [...r[i]!, lo(i)],
           [...r[i - 1]!, lo(i - 1)],
-          [...r[i - 1]!, hi(i - 1)],
+          [...r[i]!, lo(i)],
           [...r[i]!, hi(i)],
+          [...r[i - 1]!, hi(i - 1)],
         );
-        quad(top, [...r[i - 1]!, hi(i - 1)], [...l[i - 1]!, hi(i - 1)], [...l[i]!, hi(i)], [...r[i]!, hi(i)]);
+        quad(top, [...l[i - 1]!, hi(i - 1)], [...r[i - 1]!, hi(i - 1)], [...r[i]!, hi(i)], [...l[i]!, hi(i)]);
       }
       // The ends, where a median stops at an opening.
       if (half > KERB_W) {
         const n = pts.length - 1;
-        quad(paint, [...l[0]!, lo(0)], [...r[0]!, lo(0)], [...r[0]!, hi(0)], [...l[0]!, hi(0)]);
+        if (!joined[0])
+          quad(paint, [...l[0]!, lo(0)], [...r[0]!, lo(0)], [...r[0]!, hi(0)], [...l[0]!, hi(0)]);
+        if (joined[1]) continue;
         quad(paint, [...r[n]!, lo(n)], [...l[n]!, lo(n)], [...l[n]!, hi(n)], [...r[n]!, hi(n)]);
       }
     }
