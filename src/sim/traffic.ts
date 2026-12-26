@@ -242,13 +242,15 @@ export function stepTraffic(
   wardens: Warden[],
   dt: number,
   rand: () => number,
+  /** People crossing the road (REAL-2), whom the traffic lets over. */
+  crossing: readonly { x: number; y: number }[] = [],
 ): void {
   for (const n of npcs) {
     const fx = Math.cos(n.h);
     const fy = Math.sin(n.h);
     let target = n.vmax;
     if (n.ghost > 0) n.ghost -= dt;
-    else if (blockedAhead(n, fx, fy, player, npcs, wardens)) target = 0;
+    else if (blockedAhead(n, fx, fy, player, npcs, wardens, crossing)) target = 0;
 
     n.v = target < n.v ? Math.max(target, n.v - BRAKE * dt) : Math.min(target, n.v + 3.5 * dt);
     if (n.v < 0.2) {
@@ -310,6 +312,7 @@ function blockedAhead(
   player: { x: number; y: number; level?: number },
   npcs: Npc[],
   wardens: Warden[],
+  crossing: readonly { x: number; y: number }[],
 ): boolean {
   const px = player.x - n.x;
   const py = player.y - n.y;
@@ -327,6 +330,18 @@ function blockedAhead(
     const slow = Math.max(0, n.v * n.v - m.v * m.v) / (2 * BRAKE) + n.v / 8;
     const gap = Math.max(7.5, 1.5 + n.r + n.reach + m.r + m.reach + slow);
     if (a2 > 0 && a2 < gap && Math.abs(-ex * fy + ey * fx) < 2.2 && sameWay) return true;
+  }
+  // Someone on foot in the road ahead: stop short of them, wherever braking from this speed allows.
+  if (n.level === 0) {
+    const reach = 2.5 + n.reach + n.r + (n.v * n.v) / (2 * BRAKE) + n.v / 8;
+    for (const p of crossing) {
+      const ex = p.x - n.x;
+      const ey = p.y - n.y;
+      const ahead = ex * fx + ey * fy;
+      // From its front bumper on: someone beside it waits for it to pass (see `beside` in people.ts).
+      if (ahead > n.reach + n.r - 0.1 && ahead < reach && Math.abs(-ex * fy + ey * fx) < n.r + 1.4)
+        return true;
+    }
   }
   // Wardens stand on the ground: traffic on a flyover's deck goes over them.
   for (const w of n.level ? [] : wardens) {

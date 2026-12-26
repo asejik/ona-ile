@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Npc } from '../sim/traffic';
 import type { VehicleState } from '../sim/vehicle';
+import type { Person } from '../sim/people';
 import type { Warden } from '../sim/wardens';
 import type { Tree } from '../world/props';
 import type { Terrain } from '../world/terrain';
@@ -14,6 +15,7 @@ import {
   type WardenModel,
 } from './models';
 import { createPotholeView } from './potholes';
+import { buildPeople } from './people';
 import { buildTraffic } from './traffic';
 import {
   buildTrees,
@@ -28,6 +30,8 @@ const HAZE = '#E6CFA8';
 
 export interface SceneWorld {
   wardens: Warden[];
+  /** People on foot (REAL-2). */
+  people: Person[];
   npcs: Npc[];
   /** The ground's height (M4c). */
   terrain: Terrain;
@@ -151,6 +155,8 @@ export function createScene(
 
   const traffic = buildTraffic(world.npcs, terrain, opts.detail.fogFar);
   scene.add(...traffic.objects);
+  const people = buildPeople(world.people, terrain);
+  scene.add(...people.objects);
 
   const stopTex = signalTexture('stop');
   const goTex = signalTexture('go');
@@ -215,6 +221,7 @@ export function createScene(
       trees.update(p);
 
       traffic.update(p);
+      people.update();
 
       world.wardens.forEach((w, i) => {
         const m = wardenModels[i]!;
