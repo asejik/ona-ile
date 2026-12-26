@@ -55,10 +55,10 @@ HEIGHT_RES = 2.0  # metres: the height data is only sharp to about 4 m
 HEIGHT_TILE = 12500  # metres: each height file's side (25,000 pixels of 0.5 m)
 HEIGHT_BLOCK = 256  # metres: each file's stored blocks (512 pixels); the files' overviews are unusable (their
 # averaging mixed in the -99 no-data value), so full-detail blocks are read
-# Blocks with data read at most (None: all). Owner (2026-12-20) chose the 1,000 busiest for the city, but a block
-# costs about 2.5 MB (float32 barely compresses), so the read stopped within the approved download at 143 with
-# data (200 read, about 0.5 GB): the dense centre. Zone 1 keeps its own real heights (--fill-heights-from).
-HEIGHT_BLOCKS = {"zone1-post-office": None, "ilorin": 143}
+# Blocks with data read at most (None: all). The city's come from its 1,000 or so busiest blocks (1,003 read, 808
+# with data; about 2.5 MB each, because float32 barely compresses): the owner's choice, in two goes (2026-12-20 and
+# 2026-12-26). Zone 1 keeps its own real heights (--fill-heights-from).
+HEIGHT_BLOCKS = {"zone1-post-office": None, "ilorin": 808}
 TREE_CELL = 6  # canopy pixels (about 6 m) per tree
 TREE_MIN = 3  # metres: lower canopy is bushes and grass
 # Map C3a (owner, 2026-12-20): trees at full density in town; in bush and farmland one tree per THIN x THIN
