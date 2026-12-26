@@ -264,6 +264,21 @@ export function shedStallParts(): Part[] {
   ];
 }
 
+/** An electricity pole: +x is the way the wires run, off the arm at WIRE_H. */
+export const WIRE_H = 7.25;
+export const WIRE_SPREAD = 0.62;
+export const powerPoleParts = (): Part[] => [
+  [new THREE.CylinderGeometry(0.1, 0.16, 8.3, 6), '#8F8578', 0, 3.85, 0],
+  [BOX(0.1, 0.1, 1.5), '#6E6459', 0, WIRE_H - 0.12, 0],
+  ...[-WIRE_SPREAD, 0, WIRE_SPREAD].map((z): Part => [
+    BOX(0.07, 0.16, 0.07),
+    '#D8D2C6',
+    0,
+    z ? WIRE_H - 0.02 : 8.02,
+    z,
+  ]),
+];
+
 /** STOP (white-bordered octagon) and GO (circle with an arrow) signs, as DESIGN.md §6 asks. */
 export function signalTexture(kind: 'stop' | 'go'): THREE.CanvasTexture {
   const c = document.createElement('canvas');

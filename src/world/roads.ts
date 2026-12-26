@@ -245,3 +245,37 @@ export class RoadNetwork {
 export function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
+
+/** Points every `every` metres along a road, with the way it runs there and the distance to its nearest junction. */
+export function* alongRoad(
+  zone: Pick<Zone, 'nodes' | 'roads'>,
+  roads: RoadNetwork,
+  road: number,
+  first: number,
+  every: number,
+): Generator<{ k: number; x: number; y: number; ux: number; uy: number; junction: number }> {
+  const { p } = zone.roads[road]!;
+  const at = [0];
+  const corners: number[] = [];
+  for (let i = 0; i < p.length; i++) {
+    if (i) {
+      const [ax, ay] = zone.nodes[p[i - 1]!]!;
+      const [bx, by] = zone.nodes[p[i]!]!;
+      at.push(at[i - 1]! + Math.hypot(bx - ax, by - ay));
+    }
+    // Two pieces meet at a plain point of a road; the end of one is a corner too.
+    if (roads.adjacency[p[i]!]!.length !== 2) corners.push(at[i]!);
+  }
+  let i = 1;
+  for (let d = first, k = 0; d < at.at(-1)!; d += every, k++) {
+    while (at[i]! < d) i++;
+    const [ax, ay] = zone.nodes[p[i - 1]!]!;
+    const [bx, by] = zone.nodes[p[i]!]!;
+    const len = at[i]! - at[i - 1]!;
+    const [ux, uy] = [(bx - ax) / len, (by - ay) / len];
+    const t = d - at[i - 1]!;
+    let junction = Infinity;
+    for (const c of corners) junction = Math.min(junction, Math.abs(c - d));
+    yield { k, x: ax + ux * t, y: ay + uy * t, ux, uy, junction };
+  }
+}

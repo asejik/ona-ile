@@ -20,6 +20,8 @@ export interface PotholeHit {
   /** Damage to add (percent). */
   wear: number;
   deep: boolean;
+  /** It was a speed bump, not a hole (bumps.ts). */
+  bump?: true;
 }
 
 /** What hitting a pothole does at `speed` m/s. */

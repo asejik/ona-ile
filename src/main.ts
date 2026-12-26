@@ -20,6 +20,7 @@ import { QUALITY, effectiveQuality, loadSettings, saveSettings } from './platfor
 import { browserStore } from './platform/storage';
 import { createMarkers } from './render/markers';
 import { createScene, type GameScene } from './render/scene';
+import { bumpHit, placeBumps, SpeedBumps } from './sim/bumps';
 import { Potholes } from './sim/potholes';
 import { createTraffic, keepTrafficNear, pushOutOfTraffic, stepTraffic, TrafficRing } from './sim/traffic';
 import { createVehicle, KEKE, stepVehicle, type VehicleState } from './sim/vehicle';
@@ -39,6 +40,7 @@ import { createTracker } from './ui/tracker';
 import { Obstacles, areaPolygons, type CollisionResult } from './world/collision';
 import { Flyovers, LevelTracker } from './world/flyovers';
 import { kerbPolygons } from './world/kerbs';
+import { planPoles } from './world/poles';
 import { furnishTile, type Furnished } from './world/furnish';
 import { roundaboutIslands, seededRandom, type Tree } from './world/props';
 import { Channels, findBridges, riverObstacles } from './world/rivers';
@@ -75,6 +77,8 @@ interface DebugHandle {
   /** Traffic and warden state, for tests. */
   traffic?: number;
   /** Map C2b: where the other vehicles are, for tests. */
+  /** Speed bumps (REAL-2): where, which way the road runs, and half its width, for tests. */
+  bumps?: readonly { x: number; y: number; h: number; hw: number }[];
   /** Sellers, people waiting and hawkers in sight (REAL-2), for tests. */
   standing?: { x: number; y: number; load: boolean }[];
   /** People on foot (REAL-2), for tests. */
@@ -174,6 +178,8 @@ async function boot(): Promise<void> {
   terrain.setFlyovers(flyovers);
   const level = new LevelTracker(flyovers);
   const roadTiles = roadsByTile(zone, tiles.size);
+  // REAL-2 (M5d): the places for electricity poles, from the roads alone.
+  const polePlan = planPoles(zone, roads, tiles.size);
   let potholesRef: Potholes | null = null;
   let potholesChanged = false;
   // Map C1: footprints, walls and landmarks of the tiles with data (and the roundabout islands) ...
@@ -245,6 +251,7 @@ async function boot(): Promise<void> {
           fly: flyovers,
           solid,
           size: tiles.size,
+          poles: (cc, rr) => polePlan.get(tileKey(cc, rr)) ?? [],
           area: (cc, rr) => streamer.area(cc, rr),
         },
         area,
@@ -374,6 +381,7 @@ async function boot(): Promise<void> {
   };
   const furnishedTrees = (): Tree[] => [...furnished.values()].flatMap((f) => f.trees);
   const stalls = () => [...furnished.values()].flatMap((f) => f.stalls);
+  const poles = () => [...furnished.values()].flatMap((f) => f.poles);
   const signPosts = () => [...furnished.values()].flatMap((f) => f.posts);
   const start = startPose(zone, roads);
   // C3b: the tiles around the start; the rest load behind the title screen. Without the story's places in the
@@ -405,18 +413,18 @@ async function boot(): Promise<void> {
     );
   let standingNear: Person[] = [];
   // REAL-5: kept clear of every stop, so nobody waits (or finishes a challenge) beside a hole.
-  const potholes = new Potholes(
-    [],
-    [
-      ...spots.map((s) => ({ x: s.stopX, y: s.stopY })),
-      ...(workshop ? [{ x: workshop.stopX, y: workshop.stopY }] : []),
-      ...challenges.flatMap((c) => [
-        { x: c.start.stopX, y: c.start.stopY },
-        { x: c.finish.stopX, y: c.finish.stopY },
-      ]),
-    ],
-  );
+  const stops = [
+    ...spots.map((s) => ({ x: s.stopX, y: s.stopY })),
+    ...(workshop ? [{ x: workshop.stopX, y: workshop.stopY }] : []),
+    ...challenges.flatMap((c) => [
+      { x: c.start.stopX, y: c.start.stopY },
+      { x: c.finish.stopX, y: c.finish.stopY },
+    ]),
+  ];
+  const potholes = new Potholes([], stops);
   for (const [k, area] of streamer.loadedAreas()) potholes.add(k, area.potholes);
+  // REAL-2 (M5d): speed bumps, clear of the same stops.
+  const bumps = new SpeedBumps(placeBumps(zone, roads, stops));
   potholesRef = potholes;
 
   const player = createVehicle(start.x, start.y, start.h);
@@ -435,7 +443,7 @@ async function boot(): Promise<void> {
   const scene = createScene(
     $<HTMLCanvasElement>('gl'),
     zone,
-    { wardens, npcs, people, standing: () => standingNear, terrain },
+    { wardens, npcs, people, standing: () => standingNear, bumpAt: (x, y) => bumps.rise(x, y), terrain },
     { detail: quality, trees: quality.trees, reducedMotion },
     rand,
   );
@@ -497,6 +505,7 @@ async function boot(): Promise<void> {
   for (const [c, r] of tilesNear(player.x, player.y, tiles.size, tiles.size)) buildTile(tileKey(c, r));
   scene.setTrees(furnishedTrees());
   scene.setStalls(stalls());
+  scene.setStreet(poles(), bumps.within(furnished.keys(), tiles.size));
   treesChanged = false;
   scene.setPotholes(potholes.list);
   potholesChanged = false;
@@ -700,6 +709,7 @@ async function boot(): Promise<void> {
       treesChanged = false;
       scene.setTrees(furnishedTrees());
       scene.setStalls(stalls());
+      scene.setStreet(poles(), bumps.within(furnished.keys(), tiles.size));
     }
     if (potholesChanged) {
       potholesChanged = false;
@@ -707,6 +717,7 @@ async function boot(): Promise<void> {
     }
     // Until the ground under the keke has loaded, the world waits (after a teleport, or a very slow network).
     if (!paused() && groundReady()) {
+      const before = { x: player.x, y: player.y };
       const step = stepVehicle(player, ride.held ? stalled : input, dt, env, ride.wear);
       const up = level.update(player.x, player.y);
       if (step.impact > 2.2 && time - lastBump > 0.45) {
@@ -717,7 +728,9 @@ async function boot(): Promise<void> {
       }
       if (wasOnRoad && !step.onRoad) ride.kerb(Math.abs(player.v));
       // The potholes and wardens are on the ground: up on a flyover the keke passes over them.
-      const hole = up ? null : potholes.step(player.x, player.y, Math.abs(player.v));
+      const speed = Math.abs(player.v);
+      const over = up ? null : bumps.crossed(before.x, before.y, player.x, player.y);
+      const hole = up ? null : (potholes.step(player.x, player.y, speed) ?? (over && bumpHit(speed)));
       if (hole) {
         player.v *= hole.slow;
         sound.thud();
@@ -740,6 +753,7 @@ async function boot(): Promise<void> {
         dt,
         rand,
         people.filter(isCrossing),
+        bumps,
       );
       if (ring) keepTrafficNear(npcs, ring, roads, zone.nodes, player, rand);
       const keke = { x: player.x, y: player.y, h: player.h, v: player.v, level: up };
@@ -800,6 +814,8 @@ async function boot(): Promise<void> {
     configurable: true,
     get: () => people.map((p) => ({ x: p.x, y: p.y, crossing: isCrossing(p) })),
   });
+  // M5d: the speed bumps, for tests.
+  Object.defineProperty(window.__ona, 'bumps', { configurable: true, get: () => bumps.list });
   // ... and the sellers, people waiting and hawkers near enough to be seen.
   Object.defineProperty(window.__ona, 'standing', {
     configurable: true,

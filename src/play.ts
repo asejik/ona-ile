@@ -654,7 +654,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
     pothole(hit) {
       damage(hit.wear);
       if (trip && bumpComfort(trip, hit.jolt))
-        d.dialogs.toast(pick(LINES.pothole, d.rand), 'bad', 2200, trip.pax.name);
+        d.dialogs.toast(pick(hit.bump ? LINES.speedBump : LINES.pothole, d.rand), 'bad', 2200, trip.pax.name);
     },
     honk(player) {
       d.sound.horn();

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { Npc } from '../sim/traffic';
 import type { VehicleState } from '../sim/vehicle';
 import type { Person } from '../sim/people';
+import type { SpeedBump } from '../sim/bumps';
+import type { Pole } from '../world/poles';
 import type { Stall } from '../world/roadside';
 import type { Warden } from '../sim/wardens';
 import type { Tree } from '../world/props';
@@ -19,6 +21,7 @@ import { createPotholeView } from './potholes';
 import { buildPeople } from './people';
 import { Sight } from './sight';
 import { buildStalls } from './stalls';
+import { buildStreet } from './street';
 import { buildTraffic } from './traffic';
 import {
   buildTrees,
@@ -37,6 +40,8 @@ export interface SceneWorld {
   people: Person[];
   /** Sellers, people waiting and hawkers near enough to be seen now (REAL-2). */
   standing: () => Person[];
+  /** How far a speed bump lifts whatever is at (x, y). */
+  bumpAt: (x: number, y: number) => number;
   npcs: Npc[];
   /** The ground's height (M4c). */
   terrain: Terrain;
@@ -72,6 +77,8 @@ export interface GameScene {
   setTrees(trees: Tree[]): void;
   /** The traders' stalls of the furnished tiles (REAL-2). */
   setStalls(stalls: readonly Stall[]): void;
+  /** ... and their electricity poles and speed bumps. */
+  setStreet(poles: readonly Pole[], bumps: readonly SpeedBump[]): void;
   /** The potholes of the tiles loaded now (REAL-5), already kept clear of the stops. */
   setPotholes(list: ZonePothole[]): void;
   /** The building materials every tile shares. */
@@ -167,6 +174,8 @@ export function createScene(
   scene.add(...people.objects);
   const stalls = buildStalls(terrain, sight);
   scene.add(...stalls.objects);
+  const street = buildStreet(terrain, sight);
+  scene.add(...street.objects);
 
   const stopTex = signalTexture('stop');
   const goTex = signalTexture('go');
@@ -201,6 +210,7 @@ export function createScene(
       dispose(objects, shared);
     },
     setStalls: stalls.set,
+    setStreet: street.set,
     setTrees(list) {
       trees.setTrees(list);
     },
@@ -220,7 +230,7 @@ export function createScene(
     },
     render(p, dt, level = 0) {
       time += dt;
-      const gy = terrain.heightAt(p.x, p.y, level);
+      const gy = terrain.heightAt(p.x, p.y, level) + (level ? 0 : world.bumpAt(p.x, p.y));
       keke.position.set(p.x, gy, -p.y);
       keke.rotation.y = p.h;
       keke.rotation.z = pitch(p.x, p.y, p.h, level);
@@ -272,6 +282,7 @@ export function createScene(
       traffic.update();
       people.update();
       stalls.update();
+      street.update();
       renderer.render(scene, camera);
       api.stats.calls = renderer.info.render.calls;
       api.stats.triangles = renderer.info.render.triangles;
