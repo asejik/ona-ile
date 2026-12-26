@@ -9,7 +9,7 @@ import { chooseDestination } from '../../src/sim/rides';
 import { STOP_GAP, STOP_REACH, bakePlaces, readPlaces } from '../../src/world/places';
 import { roundaboutIslands, seededRandom } from '../../src/world/props';
 import { RoadNetwork } from '../../src/world/roads';
-import { WRONG_WAY, growingTree, routeTree, type RouteTree } from '../../src/world/routing';
+import { WRONG_WAY, growingTree, routeFrom, routeTree, type RouteTree } from '../../src/world/routing';
 import { buildSpots } from '../../src/world/spots';
 import { parseArea, parseZone } from '../../src/world/zone';
 import { realZone } from './fixtures';
@@ -77,6 +77,40 @@ describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
     expect(near(-4421, -2451)).toHaveLength(0);
     // The flyover at the Unity Roundabout, near Challenge, comes from the overrides: OSM doesn't have it.
     expect(near(197, -504)).toHaveLength(2);
+    // So does the one over the Tipper Garage roundabout in Tanke.
+    expect(near(4731, -226)).toHaveLength(2);
+  });
+
+  it('takes University Road over the Tipper Garage roundabout, both ways', () => {
+    const fly = new Flyovers(city);
+    const ring = new Set(
+      city.roads
+        .filter((r) => r.rb)
+        .flatMap((r) => r.p)
+        .filter((n) => Math.hypot(city.nodes[n]![0] - 4731, city.nodes[n]![1] + 226) < 40),
+    );
+    expect(ring.size).toBeGreaterThan(5);
+    // From University Road to Babatunde Idiagbon Road beyond the roundabout, and back.
+    const ends: [[number, number], [number, number]][] = [
+      [
+        [4422.7, -74.3],
+        [5158.5, -400.7],
+      ],
+      [
+        [5160, -392.4],
+        [4425.6, -66.3],
+      ],
+    ];
+    for (const [from, to] of ends) {
+      const node = city.nodes.findIndex(([x, y]) => Math.hypot(x - to[0], y - to[1]) < 0.3);
+      expect(node).toBeGreaterThanOrEqual(0);
+      const route = routeFrom(routeTree(roads, node), roads, city.nodes, from[0], from[1], 0);
+      expect(route.pts.filter(([x, y]) => fly.riseAt(x, y) > 5).length).toBeGreaterThan(3);
+      for (const n of ring)
+        for (const [x, y] of route.pts)
+          expect(Math.hypot(x - city.nodes[n]![0], y - city.nodes[n]![1])).toBeGreaterThan(0.1);
+      expect(route.len).toBeLessThan(860);
+    }
   });
 
   it('covers the whole city box', () => {

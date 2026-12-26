@@ -42,6 +42,39 @@
           [8.482512, 4.563293]
         ]
       ]
+    },
+    {
+      "_about": "Our own addition, not from OpenStreetMap: the Tunde Idiagbon flyover at Tipper Garage, Tanke. The owner, who is local, placed it at Tipper Garage along University Road and left its start and end to us, so it is centred on the roundabout and comes down before the side street that crosses the road 207 m east of it (370 m in all; news reports say 562 m). Its points are the middle of the OSM roads below it, not traced from any map.",
+      "name": "University Road",
+      "w": 10,
+      "halves": [
+        [
+          [8.483735, 4.602508],
+          [8.483661, 4.602649],
+          [8.48346, 4.603004],
+          [8.48328, 4.603319],
+          [8.4831, 4.603634],
+          [8.482921, 4.603951],
+          [8.482755, 4.604275],
+          [8.482588, 4.604596],
+          [8.482418, 4.604917],
+          [8.482231, 4.605281],
+          [8.482139, 4.605461]
+        ],
+        [
+          [8.48223, 4.605461],
+          [8.4823, 4.605316],
+          [8.482487, 4.604953],
+          [8.482657, 4.604633],
+          [8.482825, 4.60431],
+          [8.48299, 4.603988],
+          [8.483168, 4.603673],
+          [8.483348, 4.603358],
+          [8.483528, 4.603042],
+          [8.483729, 4.602687],
+          [8.483828, 4.602508]
+        ]
+      ]
     }
   ]
 }
