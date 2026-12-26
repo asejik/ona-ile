@@ -1,21 +1,13 @@
 /**
- * Traffic in 3D (REAL-2): each kind is drawn as one group of instances, a mesh in the vehicle's own colour and a
- * mesh for the rest, and the riders are one more group. However much traffic there is, it is ten draw calls (and
- * ten for the shadows), so the graphics setting can add vehicles within the budget.
+ * Traffic in 3D (REAL-2): each kind is drawn as one group of instances in their own colours, and the
+ * riders are one more group. However much traffic there is, it is five draw calls (and five for the shadows), so
+ * the graphics setting can add vehicles within the budget.
  */
 import * as THREE from 'three';
 import type { Npc, NpcKind } from '../sim/traffic';
 import type { Terrain } from '../world/terrain';
-import {
-  TINT,
-  busParts,
-  carParts,
-  kekeParts,
-  mergeParts,
-  okadaParts,
-  personParts,
-  type Part,
-} from './models';
+import { TINT, busParts, carParts, kekeParts, okadaParts, personParts, type Part } from './models';
+import { TintedGroup } from './tinted';
 
 /** Each kind's own colours: a keke's roof, the others' bodywork. */
 const COLOURS: Record<NpcKind, string[]> = {
@@ -34,44 +26,6 @@ const SHIRTS = ['#3D6FB6', '#E2E2DC', '#7B3F2B', '#2E7D4F'];
 /** Where the driver sits, ahead of the middle and up; those inside a car or bus aren't drawn. */
 const SEAT: Partial<Record<NpcKind, [ahead: number, up: number]>> = { keke: [0.42, 0], okada: [-0.22, 0.2] };
 
-/** Instances of a model: the parts marked TINT in each one's own colour, the rest as they are. */
-class Group {
-  readonly meshes: THREE.InstancedMesh[];
-  private readonly colour = new THREE.Color();
-  private count = 0;
-
-  constructor(parts: Part[], size: number, material: THREE.Material) {
-    this.meshes = [true, false].map((own) => {
-      const mesh = new THREE.InstancedMesh(
-        mergeParts(parts.filter((p) => (p[1] === TINT) === own)),
-        material,
-        size,
-      );
-      mesh.castShadow = true;
-      // The instances move every frame, so the group has no bounds to cull it by.
-      mesh.frustumCulled = false;
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      return mesh;
-    });
-    for (let i = 0; i < size; i++) this.meshes[0]!.setColorAt(i, this.colour);
-  }
-
-  add(matrix: THREE.Matrix4, colour: string): void {
-    for (const mesh of this.meshes) mesh.setMatrixAt(this.count, matrix);
-    this.meshes[0]!.setColorAt(this.count++, this.colour.set(colour));
-  }
-
-  /** Sends what was added since the last call to be drawn. */
-  flush(): void {
-    for (const mesh of this.meshes) {
-      mesh.count = this.count;
-      mesh.instanceMatrix.needsUpdate = true;
-    }
-    this.meshes[0]!.instanceColor!.needsUpdate = true;
-    this.count = 0;
-  }
-}
-
 export interface TrafficView {
   readonly objects: THREE.Object3D[];
   /** Moves the models to their vehicles. Call once a frame. */
@@ -80,13 +34,12 @@ export interface TrafficView {
 
 /** `within`: vehicles further than this from the player are lost in the haze, so they aren't drawn. */
 export function buildTraffic(npcs: Npc[], terrain: Terrain, within: number): TrafficView {
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const kinds = new Map<NpcKind, Group>();
+  const kinds = new Map<NpcKind, TintedGroup>();
   for (const { kind } of npcs)
     if (!kinds.has(kind))
-      kinds.set(kind, new Group(PARTS[kind], npcs.filter((n) => n.kind === kind).length, material));
+      kinds.set(kind, new TintedGroup(PARTS[kind], npcs.filter((n) => n.kind === kind).length));
   const seated = npcs.filter((n) => SEAT[n.kind]).length;
-  const riders = new Group(personParts(TINT, { seated: true }), Math.max(1, seated), material);
+  const riders = new TintedGroup(personParts(TINT, { seated: true }), Math.max(1, seated));
   const groups = [...kinds.values(), riders];
 
   const at = new THREE.Matrix4();
@@ -98,7 +51,7 @@ export function buildTraffic(npcs: Npc[], terrain: Terrain, within: number): Tra
   const pick = (list: string[], n: Npc) => list[n.colour % list.length]!;
 
   return {
-    objects: groups.flatMap((g) => g.meshes),
+    objects: groups.map((g) => g.mesh),
     update(player) {
       for (const n of npcs) {
         if (Math.hypot(n.x - player.x, n.y - player.y) > within) continue;

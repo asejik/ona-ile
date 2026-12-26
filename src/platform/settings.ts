@@ -71,13 +71,39 @@ export const QUALITY: Record<
   {
     trees: number;
     traffic: number;
+    /** People on foot around the keke (REAL-2). */
+    people: number;
     shadowMap: number;
     maxPixelRatio: number;
     fogFar: number;
     antialias: boolean;
   }
 > = {
-  low: { trees: 520, traffic: 30, shadowMap: 1024, maxPixelRatio: 1.5, fogFar: 300, antialias: false },
-  medium: { trees: 700, traffic: 45, shadowMap: 1024, maxPixelRatio: 1.75, fogFar: 360, antialias: false },
-  high: { trees: 900, traffic: 60, shadowMap: 2048, maxPixelRatio: 2, fogFar: 420, antialias: true },
+  low: {
+    trees: 520,
+    traffic: 30,
+    people: 40,
+    shadowMap: 1024,
+    maxPixelRatio: 1.5,
+    fogFar: 300,
+    antialias: false,
+  },
+  medium: {
+    trees: 700,
+    traffic: 45,
+    people: 70,
+    shadowMap: 1024,
+    maxPixelRatio: 1.75,
+    fogFar: 360,
+    antialias: false,
+  },
+  high: {
+    trees: 900,
+    traffic: 60,
+    people: 100,
+    shadowMap: 2048,
+    maxPixelRatio: 2,
+    fogFar: 420,
+    antialias: true,
+  },
 };

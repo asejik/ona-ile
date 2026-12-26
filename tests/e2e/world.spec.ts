@@ -3,15 +3,24 @@ import { QUALITY } from '../../src/platform/settings';
 import { startGame } from './play';
 
 // Checks that the prototype's world is present (M2a), and that it stays within the PRD budgets.
-test('the world has traffic, wardens, a minimap and stays within budget', async ({ page, isMobile }) => {
+test('the world has traffic, people on foot, wardens, a minimap and stays within budget', async ({
+  page,
+  isMobile,
+}) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   // The budget is checked at the real default graphics setting.
   await startGame(page, { graphics: 'auto' });
   await expect.poll(() => page.evaluate(() => window.__ona.wardens?.length ?? 0)).toBe(3);
 
-  const s = await page.evaluate(() => ({ stats: window.__ona.stats!, traffic: window.__ona.traffic! }));
+  const s = await page.evaluate(() => ({
+    stats: window.__ona.stats!,
+    traffic: window.__ona.traffic!,
+    people: window.__ona.people!.length,
+  }));
   expect(s.traffic).toBe(QUALITY[isMobile ? 'low' : 'high'].traffic);
+  // REAL-2: people on foot; a few may find no room at the start.
+  expect(s.people).toBeGreaterThan(QUALITY[isMobile ? 'low' : 'high'].people * 0.9);
   // PRD performance budget: at most 150 draw calls and 300k triangles on screen.
   expect(s.stats.calls).toBeGreaterThan(0);
   expect(s.stats.calls).toBeLessThanOrEqual(150);

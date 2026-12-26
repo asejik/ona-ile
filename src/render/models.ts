@@ -54,6 +54,14 @@ export const VERTEX_COLOURS = new THREE.MeshLambertMaterial({ vertexColors: true
 
 /** The colour of the parts that take each vehicle's own colour, where one mesh draws many (REAL-2). */
 export const TINT = '#FFFFFF';
+/** The colour of the parts that take its second colour: a walker's trousers or wrapper. */
+export const TINT2 = '#FEFEFE';
+
+/** How a part swings: metres up to its pivot, and how far it turns (radians; the sign sets which leg leads). */
+export interface Swing {
+  pivot: number;
+  turn: number;
+}
 
 /** The keke: yellow body, green stripe, dark canopy, three wheels. */
 export function kekeGeometry(): THREE.BufferGeometry {
@@ -172,6 +180,46 @@ export function personParts(cloth: string, o: PersonStyle = {}): Part[] {
   parts.push([new THREE.SphereGeometry(0.17, 10, 8), o.skin ?? '#6B4128', 0.02, yb + 1.68, 0]);
   if (o.cap) parts.push([new THREE.CylinderGeometry(0.18, 0.18, 0.12, 10), o.cap, 0, yb + 1.82, 0]);
   return parts;
+}
+
+/**
+ * Someone on foot, as few triangles as can be read from a keke: top in TINT, trousers or wrapper in TINT2, a cap
+ * or head tie to match the top. `swings` says which parts swing as they walk (see TintedGroup).
+ */
+export function walkerParts(wrapper: boolean): { parts: Part[]; swings: (Swing | undefined)[] } {
+  const skin = '#5A3622';
+  const limb = (z: number, turn: number): [Part, Swing][] => [
+    [[BOX(0.11, 0.56, 0.11), TINT, 0, 1.13, z], { pivot: 1.4, turn }],
+    [[BOX(0.09, 0.1, 0.09), skin, 0, 0.82, z], { pivot: 1.4, turn }],
+  ];
+  const leg = (z: number, turn: number): [Part, Swing][] => [
+    [[BOX(0.15, 0.78, 0.15), TINT2, 0, 0.45, z], { pivot: 0.84, turn }],
+    [[BOX(0.24, 0.07, 0.12), '#2B2118', 0.04, 0.035, z], { pivot: 0.84, turn }],
+  ];
+  const foot = (z: number, turn: number): [Part, Swing] => [
+    [BOX(0.22, 0.12, 0.1), skin, 0.03, 0.06, z],
+    { pivot: 0.84, turn: turn * 0.5 },
+  ];
+  const all: [Part, Swing?][] = [
+    [[new THREE.CylinderGeometry(0.17, wrapper ? 0.2 : 0.22, 0.6, 7), TINT, 0, 1.12, 0]],
+    [[new THREE.CylinderGeometry(0.06, 0.07, 0.12, 5, 1, true), skin, 0, 1.46, 0]],
+    [[new THREE.SphereGeometry(0.135, 7, 6), skin, 0.01, 1.6, 0]],
+    ...limb(-0.25, 0.8),
+    ...limb(0.25, -0.8),
+    ...(wrapper
+      ? ([
+          [[new THREE.CylinderGeometry(0.2, 0.23, 0.74, 7), TINT2, 0, 0.49, 0]],
+          foot(-0.09, -1),
+          foot(0.09, 1),
+          [[new THREE.CylinderGeometry(0.17, 0.13, 0.15, 7), TINT, -0.02, 1.71, 0]],
+        ] as [Part, Swing?][])
+      : ([
+          ...leg(-0.1, -1),
+          ...leg(0.1, 1),
+          [[new THREE.CylinderGeometry(0.125, 0.14, 0.11, 7), TINT, 0, 1.71, 0]],
+        ] as [Part, Swing?][])),
+  ];
+  return { parts: all.map(([p]) => p), swings: all.map(([, s]) => s) };
 }
 
 /** STOP (white-bordered octagon) and GO (circle with an arrow) signs, as DESIGN.md §6 asks. */

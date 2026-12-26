@@ -7,6 +7,7 @@ import { crashReportsAllowed, loadConsent } from './platform/consent';
 import { reportError, startCrashReporting } from './platform/crash';
 import { configUrl, PLATFORM } from './platform/native';
 import { createSaveStore } from './platform/save';
+import { createPeople, isCrossing, keepPeopleNear, stepPeople, type PeopleWorld } from './sim/people';
 import { QUALITY, effectiveQuality, loadSettings, saveSettings } from './platform/settings';
 import { browserStore } from './platform/storage';
 import { createMarkers } from './render/markers';
@@ -66,6 +67,8 @@ interface DebugHandle {
   /** Traffic and warden state, for tests. */
   traffic?: number;
   /** Map C2b: where the other vehicles are, for tests. */
+  /** People on foot (REAL-2), for tests. */
+  people?: { x: number; y: number; crossing: boolean }[];
   cars?: [number, number][];
   /** Street name plates and signposts of the tiles furnished now (NAV-2, NAV-3), for tests. */
   signs?: { x: number; y: number; plates: string[]; blades: string[] }[];
@@ -130,6 +133,10 @@ function streamRadii(fogFar: number) {
   const furnish = fogFar + 80;
   return { furnish, drop: furnish + 150, data: furnish + 360, keep: furnish + 700 };
 }
+
+/** Metres from the keke at which people on foot come in (a few pixels tall, in the haze), and are let go. */
+const PEOPLE_NEAR = 170;
+const PEOPLE_FAR = 290;
 
 /** Fixed seed: kiosks, trees and traffic are the same on every device and every visit. */
 const WORLD_SEED = 20261113;
@@ -359,6 +366,15 @@ async function boot(): Promise<void> {
   // Map C2b: traffic stays around the keke; what falls behind comes back just beyond the fog.
   const ring = new TrafficRing(zone.nodes, roads, quality.fogFar + 20, quality.fogFar + 120);
   const npcs = createTraffic(roads, zone.nodes, rand, quality.traffic, { ring, x: start.x, y: start.y });
+  // REAL-2: people on foot, near enough to be seen; they come in small and far off.
+  const pavement: PeopleWorld = {
+    roads,
+    nodes: zone.nodes,
+    blocked: (x, y) => solid.collide(x, y, 0.3).hit || props.collide(x, y, 0.3).hit,
+  };
+  const peopleRand = seededRandom(WORLD_SEED + 1);
+  const peopleRing = new TrafficRing(zone.nodes, roads, PEOPLE_NEAR, PEOPLE_FAR);
+  const people = createPeople(pavement, peopleRing, start, quality.people, peopleRand);
   const { spots, workshop, challenges } = zone.places
     ? readPlaces(zone.places, roads)
     : findPlaces(zone, roads, CHALLENGES, (x, y, r) => collide(x, y, r).hit);
@@ -393,7 +409,7 @@ async function boot(): Promise<void> {
   const scene = createScene(
     $<HTMLCanvasElement>('gl'),
     zone,
-    { wardens, npcs, terrain },
+    { wardens, npcs, people, terrain },
     { detail: quality, trees: quality.trees, reducedMotion },
     rand,
   );
@@ -687,8 +703,20 @@ async function boot(): Promise<void> {
         if (w.phase === 'stop' && d < 90) sound.whistle(0.07 * Math.max(0.2, 1 - d / 90));
       }
       ride.wardenEvents(wardenRules(up ? [] : wardens, changed, player, Math.abs(player.v), dt));
-      stepTraffic(npcs, roads, zone.nodes, { x: player.x, y: player.y, level: up }, wardens, dt, rand);
+      stepTraffic(
+        npcs,
+        roads,
+        zone.nodes,
+        { x: player.x, y: player.y, level: up },
+        wardens,
+        dt,
+        rand,
+        people.filter(isCrossing),
+      );
       if (ring) keepTrafficNear(npcs, ring, roads, zone.nodes, player, rand);
+      const keke = { x: player.x, y: player.y, h: player.h, v: player.v, level: up };
+      stepPeople(people, pavement, keke, npcs, dt, peopleRand);
+      keepPeopleNear(people, pavement, peopleRing, keke, peopleRand);
       ride.update(dt, player, step.onRoad);
     }
     const still = paused();
@@ -735,6 +763,11 @@ async function boot(): Promise<void> {
   Object.defineProperty(window.__ona, 'cars', {
     configurable: true,
     get: () => npcs.map((n): [number, number] => [n.x, n.y]),
+  });
+  // REAL-2: where the people on foot are, and whether each is crossing the road, for tests.
+  Object.defineProperty(window.__ona, 'people', {
+    configurable: true,
+    get: () => people.map((p) => ({ x: p.x, y: p.y, crossing: isCrossing(p) })),
   });
   // R3b: the keke's level (1 up on a flyover's deck), for tests.
   Object.defineProperty(window.__ona, 'level', { configurable: true, get: () => level.level });
