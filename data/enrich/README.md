@@ -7,10 +7,9 @@
 `tools/fetch_zone_data.py`. Its land cover is cut from the same ESA WorldCover tile (N06E003) on the same 10 m grid
 and matches `zone1-post-office.json`'s cell for cell over zone 1's box. Two differences from zone 1's file, to keep
 the download and the tiles in budget (owner, 2026-12-20):
-- Heights come from Google's data only for the busiest 256 m blocks (143 with data, about 27,800 footprints in the
-  dense centre; each block costs about 2.5 MB to read), plus zone 1's footprints, whose heights are copied from
-  `zone1-post-office.json` (`--fill-heights-from`): 34,408 of 363,506 in all. Elsewhere height is `null` and the
-  build guesses storeys.
+- Heights come from Google's data for the busiest 256 m blocks (1,003 read, 808 with data; each costs about 2.5 MB
+  to read), plus zone 1's footprints, whose heights are copied from `zone1-post-office.json`
+  (`--fill-heights-from`): 123,670 of 363,506 in all. Elsewhere height is `null` and the build guesses storeys.
 - Trees: one per 6 m cell in town (within about 60 m of built-up land cover); in bush and farmland only the
   tallest of each 3 x 3 cells (about 18 m).
 
@@ -37,5 +36,5 @@ Share-alike: the zone files built from this data are offered under the ODbL 1.0,
 ## Regenerate
 Needs `pip install overturemaps==2.1.2 rasterio==1.5.2 shapely==2.2.0` on the developer's machine (not in CI):
 `python -I tools/fetch_zone_data.py data/enrich/zone1-post-office.json` (or `data/enrich/ilorin.json.gz`, then
-`--fill-heights-from data/enrich/zone1-post-office.json`), then `npm run zone`. The city reads about 1.4 GB.
+`--fill-heights-from data/enrich/zone1-post-office.json`), then `npm run zone`. The city reads about 3.4 GB.
 Add `--cover-only` to refresh just the land cover (reads a few MB of one ESA WorldCover tile).
