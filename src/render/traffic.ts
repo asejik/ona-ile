@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import type { Npc, NpcKind } from '../sim/traffic';
 import type { Terrain } from '../world/terrain';
 import { TINT, busParts, carParts, kekeParts, okadaParts, personParts, type Part } from './models';
+import type { Sight } from './sight';
 import { TintedGroup } from './tinted';
 
 /** Each kind's own colours: a keke's roof, the others' bodywork. */
@@ -29,11 +30,10 @@ const SEAT: Partial<Record<NpcKind, [ahead: number, up: number]>> = { keke: [0.4
 export interface TrafficView {
   readonly objects: THREE.Object3D[];
   /** Moves the models to their vehicles. Call once a frame. */
-  update(player: { x: number; y: number }): void;
+  update(): void;
 }
 
-/** `within`: vehicles further than this from the player are lost in the haze, so they aren't drawn. */
-export function buildTraffic(npcs: Npc[], terrain: Terrain, within: number): TrafficView {
+export function buildTraffic(npcs: Npc[], terrain: Terrain, sight: Sight): TrafficView {
   const kinds = new Map<NpcKind, TintedGroup>();
   for (const { kind } of npcs)
     if (!kinds.has(kind))
@@ -52,9 +52,9 @@ export function buildTraffic(npcs: Npc[], terrain: Terrain, within: number): Tra
 
   return {
     objects: groups.map((g) => g.mesh),
-    update(player) {
+    update() {
       for (const n of npcs) {
-        if (Math.hypot(n.x - player.x, n.y - player.y) > within) continue;
+        if (!sight.sees(n.x, n.y)) continue;
         // Facing its heading, nose up going uphill (world y north is Three.js -z).
         turn.setFromEuler(angles.set(0, n.h, Math.atan(terrain.grade(n.x, n.y, n.h, n.level))));
         at.compose(place.set(n.x, terrain.heightAt(n.x, n.y, n.level), -n.y), turn, one);

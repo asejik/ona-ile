@@ -51,7 +51,12 @@ export class TintedGroup {
   private readonly stride: THREE.InstancedBufferAttribute;
   private count = 0;
 
-  constructor(parts: Part[], size: number, swings: (Swing | undefined)[] = []) {
+  /** Room for `size` copies; any more in one frame aren't drawn. */
+  constructor(
+    parts: Part[],
+    private readonly size: number,
+    swings: (Swing | undefined)[] = [],
+  ) {
     const geometry = mergeParts(parts);
     const own: number[] = [];
     const swing: number[] = [];
@@ -78,6 +83,7 @@ export class TintedGroup {
   }
 
   add(matrix: THREE.Matrix4, colour: string, second?: string, stride = 0): void {
+    if (this.count === this.size) return;
     const i = this.count++;
     this.mesh.setMatrixAt(i, matrix);
     this.mesh.setColorAt(i, this.first.set(colour));

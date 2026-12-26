@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Npc } from '../sim/traffic';
 import type { VehicleState } from '../sim/vehicle';
 import type { Person } from '../sim/people';
+import type { Stall } from '../world/roadside';
 import type { Warden } from '../sim/wardens';
 import type { Tree } from '../world/props';
 import type { Terrain } from '../world/terrain';
@@ -16,6 +17,8 @@ import {
 } from './models';
 import { createPotholeView } from './potholes';
 import { buildPeople } from './people';
+import { Sight } from './sight';
+import { buildStalls } from './stalls';
 import { buildTraffic } from './traffic';
 import {
   buildTrees,
@@ -32,6 +35,8 @@ export interface SceneWorld {
   wardens: Warden[];
   /** People on foot (REAL-2). */
   people: Person[];
+  /** Sellers, people waiting and hawkers near enough to be seen now (REAL-2). */
+  standing: () => Person[];
   npcs: Npc[];
   /** The ground's height (M4c). */
   terrain: Terrain;
@@ -65,6 +70,8 @@ export interface GameScene {
   removeTile(key: string): void;
   /** The trees of the tiles loaded now. */
   setTrees(trees: Tree[]): void;
+  /** The traders' stalls of the furnished tiles (REAL-2). */
+  setStalls(stalls: readonly Stall[]): void;
   /** The potholes of the tiles loaded now (REAL-5), already kept clear of the stops. */
   setPotholes(list: ZonePothole[]): void;
   /** The building materials every tile shares. */
@@ -153,10 +160,13 @@ export function createScene(
   keke.add(kekeBody, ayo);
   scene.add(keke);
 
-  const traffic = buildTraffic(world.npcs, terrain, opts.detail.fogFar);
+  const sight = new Sight(opts.detail.fogFar + 10);
+  const traffic = buildTraffic(world.npcs, terrain, sight);
   scene.add(...traffic.objects);
-  const people = buildPeople(world.people, terrain);
+  const people = buildPeople(world.people, world.standing, terrain, sight);
   scene.add(...people.objects);
+  const stalls = buildStalls(terrain, sight);
+  scene.add(...stalls.objects);
 
   const stopTex = signalTexture('stop');
   const goTex = signalTexture('go');
@@ -190,6 +200,7 @@ export function createScene(
       if (objects.length) scene.remove(...objects);
       dispose(objects, shared);
     },
+    setStalls: stalls.set,
     setTrees(list) {
       trees.setTrees(list);
     },
@@ -219,9 +230,6 @@ export function createScene(
       sun.position.set(p.x + 40, gy + 85, -p.y + 28);
       sun.target.position.set(p.x, gy, -p.y);
       trees.update(p);
-
-      traffic.update(p);
-      people.update();
 
       world.wardens.forEach((w, i) => {
         const m = wardenModels[i]!;
@@ -260,6 +268,10 @@ export function createScene(
       const ly = p.y + Math.sin(p.h) * 4;
       camera.lookAt(lx, terrain.heightAt(lx, ly, level) + 1.3, -ly);
 
+      sight.from(camera);
+      traffic.update();
+      people.update();
+      stalls.update();
       renderer.render(scene, camera);
       api.stats.calls = renderer.info.render.calls;
       api.stats.triangles = renderer.info.render.triangles;
