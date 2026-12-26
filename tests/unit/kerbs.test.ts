@@ -57,6 +57,26 @@ describe('kerbs and medians', () => {
     expect(kerbs.deck.length).toBeGreaterThan(10);
   });
 
+  it('carry a median on without a short break where one stretch meets the next', () => {
+    const ends = zone.medians.flatMap(([x0, y0, x1, y1]) => {
+      const l = Math.hypot(x1 - x0, y1 - y0);
+      const [ux, uy] = [(x1 - x0) / l, (y1 - y0) / l];
+      return [
+        { x: x0, y: y0, ux: -ux, uy: -uy },
+        { x: x1, y: y1, ux, uy },
+      ];
+    });
+    const breaks = ends.filter((a) => {
+      if (ends.some((b) => b !== a && b.x === a.x && b.y === a.y)) return false;
+      return ends.some((b) => {
+        const d = Math.hypot(b.x - a.x, b.y - a.y);
+        const ahead = (b.x - a.x) * a.ux + (b.y - a.y) * a.uy > 0.7 * d;
+        return d > 0.05 && d < 4.9 && ahead && a.ux * b.ux + a.uy * b.uy < -0.8;
+      });
+    });
+    expect(breaks).toEqual([]);
+  });
+
   it('are solid strips of their width', () => {
     const p = stripPolygon([0, 0, 10, 0], MEDIAN_W / 2);
     const o = new Obstacles({ roundabouts: [] }, [p]);

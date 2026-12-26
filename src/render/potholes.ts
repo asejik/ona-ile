@@ -67,8 +67,8 @@ export function createPotholeView(): PotholeView {
     alphaTest: 0.5,
     transparent: false,
     polygonOffset: true,
-    polygonOffsetFactor: -6,
-    polygonOffsetUnits: -6,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   const object = new THREE.Group();
   let mesh: THREE.InstancedMesh | null = null;
@@ -100,7 +100,7 @@ export function createPotholeView(): PotholeView {
         tilt.setFromUnitVectors(up, n.set(nx, nz, -ny));
         q.setFromAxisAngle(up, (k * 2.399) % (Math.PI * 2)).premultiply(tilt);
         m.compose(
-          new THREE.Vector3(x, terrain.heightAt(x, y) + 0.06, -y),
+          new THREE.Vector3(x, terrain.heightAt(x, y) + 0.07, -y),
           q,
           new THREE.Vector3(size, 1, size * (0.8 + (k % 5) * 0.08)),
         );

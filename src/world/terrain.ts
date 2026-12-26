@@ -112,10 +112,14 @@ export class Terrain {
    * on both levels the shared foot of its ramps).
    */
   heightAt(x: number, y: number, level = 0): number {
-    const lift = this.fly ? this.fly.lift(x, y, level) : 0;
+    return this.underFlyover(x, y) + (this.fly ? this.fly.lift(x, y, level) : 0);
+  }
+
+  /** Height of the ground, or of a bridge's deck, at (x, y), whatever flyover or ramp stands over it. */
+  underFlyover(x: number, y: number): number {
     const near = this.deckCells.get(key(Math.floor(x / DECK_CELL), Math.floor(y / DECK_CELL)));
-    if (near) for (const b of near) if (onDeck(b, x, y)) return this.sample(x, y, false) + lift;
-    return this.sample(x, y, true) + lift;
+    if (near) for (const b of near) if (onDeck(b, x, y)) return this.sample(x, y, false);
+    return this.sample(x, y, true);
   }
 
   /** R3b: the flyovers whose decks stand on ramps above the ground; `heightAt` on level 1 is their deck. */

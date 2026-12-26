@@ -1475,6 +1475,7 @@ KERB_STEP = 2.0  # metres between the points the kerbs are worked out at
 KERB_CORNER = 3.5  # a side kerb stays open this far either side of a joining road, so the keke can turn in
 MEDIAN_CORNER = 2.0  # likewise for the median where a road crosses between the halves
 MEDIAN_RUN = 12.0  # a shorter stretch of median is left out
+MEDIAN_JOIN = 5.0  # metres: a break in a median shorter than this is closed
 KERB_RUN = 12.0  # the longest kerb piece, so each follows the ground and stays in one tile
 KERB_OPEN_WAYS = ("service", "footway", "path", "pedestrian", "track", "cycleway", "steps")
 PATH_HALF = 2.0  # half the width of a service road or path, for the openings
@@ -1729,7 +1730,48 @@ def place_kerbs(roads, out_nodes, big, paths, canopies, grid, cell):
             # Scraps where carriageways merge are not medians.
             if sum(math.dist(a, b) for a, b in zip(run, run[1:])) >= MEDIAN_RUN:
                 medians += _pieces(run)
-    return kerbs, medians
+    return kerbs, medians + _median_joins(medians)
+
+
+def _median_joins(medians):
+    """Pieces that carry a median on where one carriageway's stretch stops just short of the next one's (OSM
+    splits a road into several). A real opening is much wider: it takes a road and its corners."""
+    used = {}
+    for m in medians:
+        for p in (tuple(m[:2]), tuple(m[2:])):
+            used[p] = used.get(p, 0) + 1
+    ends = []
+    for x0, y0, x1, y1 in medians:
+        L = math.hypot(x1 - x0, y1 - y0) or 1.0
+        u = ((x1 - x0) / L, (y1 - y0) / L)
+        if used[(x0, y0)] == 1:
+            ends.append((x0, y0, -u[0], -u[1]))
+        if used[(x1, y1)] == 1:
+            ends.append((x1, y1, u[0], u[1]))
+    grid = {}
+    for k, e in enumerate(ends):
+        grid.setdefault((math.floor(e[0] / MEDIAN_JOIN), math.floor(e[1] / MEDIAN_JOIN)), []).append(k)
+    out, taken = [], set()
+    for k, (x, y, ux, uy) in enumerate(ends):
+        if k in taken:
+            continue
+        best = None
+        gx, gy = math.floor(x / MEDIAN_JOIN), math.floor(y / MEDIAN_JOIN)
+        for i in range(gx - 1, gx + 2):
+            for j in range(gy - 1, gy + 2):
+                for m in grid.get((i, j), ()):
+                    qx, qy, vx, vy = ends[m]
+                    d = math.hypot(qx - x, qy - y)
+                    # Straight ahead of this end, and pointing back at it.
+                    if m == k or m in taken or not 0.05 < d <= MEDIAN_JOIN or ux * vx + uy * vy > -0.8 or (
+                            (qx - x) * ux + (qy - y) * uy < 0.7 * d):
+                        continue
+                    if best is None or d < best[0]:
+                        best = (d, m)
+        if best:
+            taken |= {k, best[1]}
+            out.append([x, y, ends[best[1]][0], ends[best[1]][1]])
+    return out
 
 
 # Map C1: the game streams the per-area data in square tiles around the keke.
