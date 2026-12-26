@@ -5,6 +5,7 @@
  */
 import type { RoadNetwork } from '../world/roads';
 import type { Vec2 } from '../world/zone';
+import { BUMP_TRAFFIC_V, type SpeedBumps } from './bumps';
 import type { Warden } from './wardens';
 
 export type NpcKind = 'keke' | 'car' | 'okada' | 'bus';
@@ -244,6 +245,8 @@ export function stepTraffic(
   rand: () => number,
   /** People crossing the road (REAL-2), whom the traffic lets over. */
   crossing: readonly { x: number; y: number }[] = [],
+  /** Speed bumps, which it slows down for. */
+  bumps?: SpeedBumps,
 ): void {
   for (const n of npcs) {
     const fx = Math.cos(n.h);
@@ -251,6 +254,7 @@ export function stepTraffic(
     let target = n.vmax;
     if (n.ghost > 0) n.ghost -= dt;
     else if (blockedAhead(n, fx, fy, player, npcs, wardens, crossing)) target = 0;
+    else if (bumps && n.level === 0 && bumps.ahead(n.x, n.y, n.h)) target = Math.min(target, BUMP_TRAFFIC_V);
 
     n.v = target < n.v ? Math.max(target, n.v - BRAKE * dt) : Math.min(target, n.v + 3.5 * dt);
     if (n.v < 0.2) {

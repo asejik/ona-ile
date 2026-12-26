@@ -100,6 +100,11 @@ export const LINES = {
     'My spine has shifted. Drive round them, abeg.',
     'That pothole has been there since 2015. Everybody knows it except you.',
   ],
+  speedBump: [
+    'Ah-ah! You did not see that speed bump?',
+    'Slow down for bumps, abeg. My head touched the roof.',
+    'They put that bump there because of drivers like you.',
+  ],
   bump: ['Ehn! Gently!', 'Do you want to kill me before my wedding?', 'Haba! This is not Lagos!'],
   bisi: 'Your Baba carried me to my wedding in 1989 and refused my money. Tell him Bisi greets him.',
 };
