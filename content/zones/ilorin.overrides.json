@@ -1,5 +1,5 @@
 {
-  "_about": "Hand-checked fixes applied on top of the OSM extract by tools/build_zone.py. Edit this file, then run npm run zone. Never edit public/zones/ by hand. roundaboutNames: the roundabout's index (as listed by npm run zone) -> its local name. areas: {name, lat, lon} for neighbourhood names that signposts can point to. flyovers: flyovers OSM doesn't have yet, as the points of each half.",
+  "_about": "Hand-checked fixes applied on top of the OSM extract by tools/build_zone.py. Edit this file, then run npm run zone. Never edit public/zones/ by hand. roundaboutNames: the roundabout's index (as listed by npm run zone) -> its local name. areas: {name, lat, lon} for neighbourhood names that signposts can point to. places: {name, lat, lon} for a pickup or notebook place OSM has on the wrong building. flyovers: flyovers OSM doesn't have yet, as the points of each half.",
   "roadNames": {
     "Beeluxury.ng": "Sabo Oke Road",
     "High Court road": "High Court Road",
@@ -9,6 +9,14 @@
   },
   "roundaboutNames": {},
   "areas": [],
+  "places": [
+    {
+      "_about": "OpenStreetMap names a building 700 m north-east (way 1034383360) as the General Post Office. The owner, who is local, confirmed the real one is this building beside the Post Office Roundabout. The point is the middle of its outline in our building data, not taken from any other map.",
+      "name": "General Post Office",
+      "lat": 8.48784,
+      "lon": 4.56454
+    }
+  ],
   "flyovers": [
     {
       "_about": "Our own addition, not from OpenStreetMap: the flyover at the Unity Roundabout, opened January 2025 (public news reports: 457 m). The owner, who is local, confirmed it runs between Challenge and Offa Garage. Its points are the middle of the OSM roads below it, not traced from any map. Halves are one-way, in the direction of travel; each half's first and last points lie on the roads it leaves and joins.",

@@ -46,6 +46,18 @@ describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
     expect(city.notebook).toEqual(zone1.notebook);
   });
 
+  it('has the General Post Office beside the Post Office Roundabout, not where OpenStreetMap names it', () => {
+    const rb = city.roundabouts.find((r) => r.name === 'Post Office Roundabout')!;
+    for (const list of [
+      city.spots,
+      city.notebook,
+      city.places!.spots.map((s) => ({ ...s, x: s.stopX, y: s.stopY })),
+    ]) {
+      const po = list.find((s) => s.name === 'General Post Office')!;
+      expect(Math.hypot(po.x - rb.x, po.y - rb.y)).toBeLessThan(60);
+    }
+  });
+
   it("has zone 1's wardens at zone 1's roundabouts", () => {
     const at = (z: typeof city) => createWardens(roundaboutIslands(z)).map((w) => [w.name, w.x, w.y]);
     expect(at(city)).toEqual(at(zone1));

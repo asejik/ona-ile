@@ -28,6 +28,8 @@ University Road at Tipper Garage, Tanke. Their points are in
 `content/zones/*.overrides.json`: the middle of the OpenStreetMap roads below
 them, from local knowledge and public news reports, not traced from any other
 map.
+The General Post Office is moved from the building OpenStreetMap names to the one
+beside the Post Office Roundabout, from local knowledge (`places` in the same files).
 It also adds kerbs that
 OpenStreetMap does not map: a median between the two halves of each dual
 carriageway, and a low kerb along the main roads' edges, open where roads,

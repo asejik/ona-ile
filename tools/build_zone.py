@@ -2322,7 +2322,12 @@ def main(src, dst, overrides_path=None):
                 ps = [proj(n) for n in ns]
                 named.append((nm, (sum(p[0] for p in ps) / len(ps), sum(p[1] for p in ps) / len(ps))))
 
-    def find(sub):
+    # Places OSM has on the wrong building, by game label (the overrides' `places`).
+    moved_places = {p["name"]: proj(p) for p in overrides.get("places", [])}
+
+    def find(label, sub):
+        if label in moved_places:
+            return moved_places[label]
         for nm, p in named:
             if sub.lower() in nm.lower():
                 return p
@@ -2330,7 +2335,7 @@ def main(src, dst, overrides_path=None):
 
     spots = []
     for label, sub in SPOTS:
-        p = find(sub)
+        p = find(label, sub)
         # Within the zone's box, with a little margin.
         if p and abs(p[0]) < (BBOX[2] - BBOX[0]) / 2 * kx * 1.15 and abs(p[1]) < (BBOX[3] - BBOX[1]) / 2 * ky * 1.15:
             spots.append({"name": label, "x": round(p[0], 1), "y": round(p[1], 1)})
@@ -2338,7 +2343,7 @@ def main(src, dst, overrides_path=None):
             print("spot not found:", label, file=sys.stderr)
     notebook = []
     for label, sub, note in NOTEBOOK:
-        p = find(sub)
+        p = find(label, sub)
         if p:
             notebook.append({"name": label, "x": round(p[0], 1), "y": round(p[1], 1), "note": note})
         else:
