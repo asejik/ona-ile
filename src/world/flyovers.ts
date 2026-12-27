@@ -4,8 +4,11 @@
  * levels there: the ground, and the deck. A keke goes up a level when it drives up a ramp past FLY_LOW and
  * down again at the ramp's foot. Below FLY_LOW the ramp's foot is shared: both levels stand on it, and the
  * ground roads that run alongside have moved out from under the ramp before it rises past FLY_LOW.
+ * GERI-1: a road can leave the ground downwards too, into an underpass's cutting (underpass.ts); level 1 is the
+ * road that has left the ground, whichever way.
  */
 import { lineDist, offsetLine, PARAPET } from './rivers';
+import { isSunk, underpassesOf, type Underpasses } from './underpass';
 import type { Zone } from './zone';
 
 type Pt = [number, number];
@@ -46,19 +49,22 @@ const cellKey = (cx: number, cy: number) => (cx + 32768) * 65536 + (cy + 32768);
 
 export class Flyovers {
   readonly list: Flyover[];
+  /** GERI-1: the roads that go down instead. */
+  readonly under: Underpasses;
   /** Parapets along the decks' outer edges, where the deck stands FLY_LOW or more above the ground. */
   readonly parapets: Pt[][] = [];
   /** Where pillars hold the deck up: the centre and the road's heading there. */
   readonly pillars: { p: Pt; h: number }[] = [];
-  /** What the keke can't drive through on the ground: the ramps where they are too low to pass under. */
+  /** What the keke can't drive through on the ground: the ramps where they are too low to pass under, and the cuttings. */
   readonly ground: number[][] = [];
-  /** What the keke can't drive through on the deck: the parapets. */
+  /** What the keke can't drive through on level 1: the decks' parapets and the cuttings' walls. */
   readonly deck: number[][] = [];
   /** Map C2b: per grid cell, the deck segments that reach it, as flat [flyover, segment] pairs. */
   private readonly cells = new Map<number, number[]>();
 
   constructor(zone: Pick<Zone, 'roads' | 'nodes'>) {
-    this.list = zone.roads.flatMap((r, road) => (r.rise ? [flyover(zone, road)] : []));
+    this.under = underpassesOf(zone);
+    this.list = zone.roads.flatMap((r, road) => (r.rise && !isSunk(r) ? [flyover(zone, road)] : []));
     // Each deck segment goes in the cells its box, widened to the deck's edge, touches: flyover by flyover,
     // segment by segment, so riseAt meets them in the same order as walking every deck.
     for (const [i, f] of this.list.entries()) {
@@ -144,6 +150,8 @@ export class Flyovers {
     }
     for (const run of this.parapets)
       for (let k = 1; k < run.length; k++) this.deck.push(wall([...run[k - 1]!, ...run[k]!]));
+    this.ground.push(...this.under.ground);
+    this.deck.push(...this.under.below);
   }
 
   /** The deck's rise at (x, y): the highest of the decks over it, or -1 where there is none. */
@@ -186,10 +194,20 @@ export class Flyovers {
     return false;
   }
 
-  /** How far above the ground something on `level` (0 the ground, 1 the deck) stands at (x, y). */
+  /**
+   * How far above the ground something on `level` (0 the ground, 1 the deck) stands at (x, y): below 0 in an
+   * underpass's cutting.
+   */
   lift(x: number, y: number, level: number): number {
     const r = this.riseAt(x, y);
-    return r > 0 && (level >= 1 || r < FLY_LOW) ? r : 0;
+    if (r > 0) return level >= 1 || r < FLY_LOW ? r : 0;
+    const d = this.under.depthAt(x, y);
+    return d > 0 && (level >= 1 || d < FLY_LOW) ? -d : 0;
+  }
+
+  /** How far the road that has left the ground at (x, y) is from it, up or down, or -1 where there is none. */
+  offGround(x: number, y: number): number {
+    return Math.max(this.riseAt(x, y), this.under.depthAt(x, y));
   }
 
   /** Points where `keep` holds, in unbroken runs of two or more. */
@@ -209,7 +227,8 @@ export class Flyovers {
 /**
  * Which level a vehicle is on, as it moves: it goes up when it drives up a ramp past FLY_LOW (from the ramp's
  * shared foot), and down when it is back below FLY_LOW. Coming under a deck from the side keeps it on the
- * ground.
+ * ground. An underpass's ramp is the same, downwards; and in its cutting there is no ground but the bridges, so
+ * anywhere else it is on the road below, however it got there.
  */
 export class LevelTracker {
   level: 0 | 1 = 0;
@@ -218,12 +237,13 @@ export class LevelTracker {
   constructor(private readonly fly: Flyovers) {}
 
   update(x: number, y: number): 0 | 1 {
-    const r = this.fly.riseAt(x, y);
+    const r = this.fly.offGround(x, y);
     if (r < FLY_LOW) {
       this.level = 0;
       this.low = r >= 0;
     } else {
-      if (this.low) this.level = 1;
+      if (this.low || (this.fly.under.depthAt(x, y) >= FLY_LOW && !this.fly.under.bridged(x, y)))
+        this.level = 1;
       this.low = false;
     }
     return this.level;

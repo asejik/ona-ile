@@ -61,6 +61,9 @@ const POST_DECK_CLEAR = 2.5;
 const TREE_DECK_CLEAR = 2.5;
 const KIOSK_DECK_CLEAR = 1.5;
 const POLE_DECK_CLEAR = 4;
+/** GERI-1: clear of the edge of an underpass's cutting: a sign post, an electricity pole. */
+const POST_CUT_CLEAR = 1;
+const POLE_CUT_CLEAR = 1;
 /** Kiosks and stalls, and sign posts, keep this far from a pole. */
 const STALL_POLE_CLEAR = 2.3;
 const POST_POLE_CLEAR = 1.4;
@@ -77,6 +80,7 @@ function poleStands(
   nearTree: (x: number, y: number, r: number) => boolean,
 ): boolean {
   if (solid.collide(p.x, p.y, 0.5).hit || nearTree(p.x, p.y, POLE_TREE_CLEAR)) return false;
+  if (fly.under.near(p.x, p.y, POLE_CUT_CLEAR)) return false;
   // Nor any wire through a flyover's deck.
   const to = p.next ?? p;
   return ![0, 0.25, 0.5, 0.75, 1].some((t) =>
@@ -113,13 +117,15 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
     for (let dr = -1; dr <= 1; dr++) planned.push(...(ctx.poles?.(col + dc, row + dr) ?? []));
   const nearPole = (x: number, y: number, r: number) =>
     planned.some((p) => Math.abs(p.x - x) < r && Math.hypot(p.x - x, p.y - y) < r);
+  // Nothing stands under a flyover, nor over an underpass's cutting.
+  const noRoom = (x: number, y: number, m: number) => fly.over(x, y, m) || fly.under.near(x, y, m);
   const kiosksIn = (r: Region) =>
     placeKiosks(
       roads,
       (x, y) =>
         solid.collide(x, y, 1.5).hit ||
         onForecourt(x, y) ||
-        fly.over(x, y, KIOSK_DECK_CLEAR) ||
+        noRoom(x, y, KIOSK_DECK_CLEAR) ||
         nearPole(x, y, STALL_POLE_CLEAR),
       r,
       junctions,
@@ -133,7 +139,7 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
     (x, y, r) =>
       solid.collide(x, y, r).hit ||
       onForecourt(x, y) ||
-      fly.over(x, y, KIOSK_DECK_CLEAR) ||
+      noRoom(x, y, KIOSK_DECK_CLEAR) ||
       nearTree(x, y, r + 0.4) ||
       nearPole(x, y, STALL_POLE_CLEAR),
     region,
@@ -159,8 +165,9 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
       solid.collide(x, y, 0.6).hit || nearTree(x, y, POST_TREE_CLEAR) || nearPole(x, y, POST_POLE_CLEAR),
     undefined,
     (x, y) => fly.over(x, y, POST_DECK_CLEAR),
+    (x, y) => fly.under.near(x, y, POST_CUT_CLEAR),
   );
-  const trees = realTrees(area, (x, y) => solid.collide(x, y, 0.8).hit || fly.over(x, y, TREE_DECK_CLEAR));
+  const trees = realTrees(area, (x, y) => solid.collide(x, y, 0.8).hit || noRoom(x, y, TREE_DECK_CLEAR));
   // A pole stands where there is room for it, so a wire knows from the data alone whether its other end does.
   const poles = (ctx.poles?.(col, row) ?? []).filter((p) => poleStands(ctx, p, nearTree));
   const sellers = [...stalls, ...yard].map(stallSeller);

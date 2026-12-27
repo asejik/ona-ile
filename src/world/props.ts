@@ -1,4 +1,6 @@
+import { subtractAll, type MapPoint } from './polygons';
 import type { RoadNetwork } from './roads';
+import { holesOf, underpassesOf } from './underpass';
 import type { Zone, ZoneArea } from './zone';
 
 /** Small, fast, seeded random numbers, so props land in the same places on every device. */
@@ -22,6 +24,8 @@ export interface Island {
   island: number;
   /** The island's outline, counter-clockwise, as a flat [x0, y0, x1, y1, ...] list. */
   poly: number[];
+  /** The grass, as counter-clockwise outlines: `poly`, or what an underpass's cutting leaves of it (GERI-1). */
+  parts: number[][];
   name: string;
 }
 
@@ -33,6 +37,8 @@ export interface Island {
 const ISLAND_R: [number, number] = [12, 40];
 /** The kerb's gap between the ring road's inner edge and the grass. */
 const ISLAND_KERB_GAP = 0.3;
+/** The grass stops this far from the edge of an underpass's cutting: room for the rail and the island's kerb. */
+const ISLAND_CUT_GAP = 1;
 
 /**
  * R2: the islands follow their ring road's own shape (some roundabouts are ovals), set in from its centre
@@ -50,6 +56,12 @@ export function roundaboutIslands(
       const cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
       return { pts, cx, cy, w: r.w };
     });
+  const holes =
+    zone.roads && zone.nodes
+      ? underpassesOf({ roads: zone.roads, nodes: zone.nodes }).list.flatMap((c) =>
+          holesOf(c, c.hw + ISLAND_CUT_GAP),
+        )
+      : [];
   return zone.roundabouts
     .filter((r) => r.r >= ISLAND_R[0] && r.r <= ISLAND_R[1])
     .map((r) => {
@@ -60,8 +72,23 @@ export function roundaboutIslands(
             -(ring.w / 2 + ISLAND_KERB_GAP),
           )
         : circlePolygon(r.x, r.y, Math.max(2.4, r.r - 6.3), 28);
-      return { x: r.x, y: r.y, r: r.r, island: insideReach(poly, r.x, r.y), poly, name: r.name };
+      return {
+        x: r.x,
+        y: r.y,
+        r: r.r,
+        island: insideReach(poly, r.x, r.y),
+        poly,
+        parts: cutIsland(poly, holes),
+        name: r.name,
+      };
     });
+}
+
+/** An island's outline with an underpass's openings taken out: convex pieces, or the whole outline if none is near. */
+function cutIsland(poly: number[], holes: readonly (readonly MapPoint[])[]): number[][] {
+  const pts = poly.flatMap((_, i): MapPoint[] => (i % 2 ? [] : [[poly[i]!, poly[i + 1]!]]));
+  const left = subtractAll(pts, holes);
+  return left.length === 1 && left[0] === pts ? [poly] : left.map((p) => p.flat());
 }
 
 /**

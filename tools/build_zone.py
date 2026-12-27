@@ -187,6 +187,13 @@ FLY_LOW = 0.6  # metres: below this rise the ramp's foot is shared with the grou
 FLY_LEAD = 50.0  # metres before the ramp reaches FLY_LOW over which the ground roads alongside move out
 FLY_GRADE_MAX = 0.10  # a ramp that has to be steeper than this leaves the bridge on the ground
 FLY_JOIN_GAP = 10.0  # metres between a ramp's foot and the next road that joins the road it runs on
+# GERI-1: an underpass is a flyover the other way up: a main road sinks into a walled cutting and passes under a
+# roundabout, which stays on the ground, on bridges. Its `rise` is below 0. Keep in step with src/world/underpass.ts.
+UNDER_DEPTH = 5.5  # metres the road lies below the ground where the roundabout crosses it
+UNDER_MARGIN = 1.0  # the cutting's width past the road's edge
+UNDER_RAIL = 0.3  # the rail's thickness, along the top of the cutting's walls
+UNDER_REACH = 60.0  # metres from the underpass's point to every part of its roundabout
+UNDER_AROUND = 700.0  # roads within this of it may be moved or cut, so their potholes are worked out as before
 
 
 def _cross_t(a, b, c, d):
@@ -381,9 +388,170 @@ def _ramps_ahead(roads, out_nodes, flyovers):
     return kept
 
 
-def raise_flyovers(roads, out_nodes):
+def _join_ring(roads, out_nodes, roundabouts, big, at):
+    """Joins the pieces OSM splits a roundabout into (its bridges are ways of their own) into one closed ring road
+    and one roundabout. Returns the ring's index in `roads`, which closes up behind it, as does `big`."""
+    def close(i):
+        return math.dist(out_nodes[i], at) < UNDER_REACH
+    pieces = [ri for ri, r in enumerate(roads) if r.get("rb") and all(close(i) for i in r["p"])]
+    if not pieces:
+        raise SystemExit(f"underpasses: no roundabout at {at}")
+    first, left = pieces[0], pieces[1:]
+    ring = roads[first]
+    while left:
+        nxt = next((k for k in left if roads[k]["p"][0] == ring["p"][-1]), None)
+        if nxt is None:
+            raise SystemExit(f"underpasses: the roundabout at {at} has a gap")
+        ring["p"] = ring["p"] + roads[nxt]["p"][1:]
+        left.remove(nxt)
+    if ring["p"][0] != ring["p"][-1]:
+        raise SystemExit(f"underpasses: the roundabout at {at} is not closed")
+    ring.pop("br", None)
+    gone = set(pieces[1:])
+    keep = [ri for ri in range(len(roads)) if ri not in gone]
+    kept_big = {k for k, ri in enumerate(keep) if ri in big}
+    big.clear()
+    big.update(kept_big)
+    roads[:] = [roads[ri] for ri in keep]
+    # The roundabout's middle is the middle of its area: its points are bunched up on some sides.
+    P = [out_nodes[i] for i in ring["p"]]
+    area = cx = cy = 0.0
+    for a, b in zip(P, P[1:]):
+        w = (a[0] - at[0]) * (b[1] - at[1]) - (b[0] - at[0]) * (a[1] - at[1])
+        area += w
+        cx += (a[0] + b[0] - 2 * at[0]) * w / 3
+        cy += (a[1] + b[1] - 2 * at[1]) * w / 3
+    cx, cy = at[0] + cx / area, at[1] + cy / area
+    mine = [rb for rb in roundabouts if math.dist((rb["x"], rb["y"]), at) < UNDER_REACH]
+    rb = mine[0]
+    rb.update(x=round(cx, 1), y=round(cy, 1), r=round(sum(math.dist(p, (cx, cy)) for p in P[1:]) / (len(P) - 1), 1),
+              ids=set().union(*(m["ids"] for m in mine)))
+    roundabouts[:] = [r for r in roundabouts if r is rb or r not in mine]
+    return roads.index(ring)
+
+
+def _node_at(ids, out_nodes, s):
+    """The place in a road's points `s` metres along it, with a new point put in there if there isn't one."""
+    acc = 0.0
+    for k in range(1, len(ids)):
+        a, b = out_nodes[ids[k - 1]], out_nodes[ids[k]]
+        d = math.dist(a, b)
+        if acc + d >= s:
+            if s - acc < 0.5:
+                return k - 1
+            if acc + d - s < 0.5:
+                return k
+            t = (s - acc) / d
+            out_nodes.append([round(a[0] + (b[0] - a[0]) * t, 1), round(a[1] + (b[1] - a[1]) * t, 1)])
+            ids.insert(k, len(out_nodes) - 1)
+            return k
+        acc += d
+    return len(ids) - 1
+
+
+def sink_roads(roads, out_nodes, roundabouts, big, entries, proj):
+    """GERI-1: the overrides' `underpasses`. The roads that pass under the roundabout there without joining it sink
+    into a cutting: down a ramp, level below the roundabout, and up again. Each is split a little before the ramps, and
+    the sunk part has a `rise` below 0 at each of its points. Returns the sunk roads' indices."""
+    sunk = []
+    for entry in entries:
+        at = proj({"lat": entry["at"][0], "lon": entry["at"][1]})
+        for r in roads:
+            P = [out_nodes[i] for i in r["p"]]
+            if any(math.dist(p, at) < UNDER_AROUND for p in P):
+                r["was"] = [tuple(p) for p in P]
+        ring = roads[_join_ring(roads, out_nodes, roundabouts, big, at)]
+        R = [out_nodes[i] for i in ring["p"]]
+        on_ring = set(ring["p"])
+
+        def crossings(P, w):
+            """Where a road crosses the ring: how far along it, and how far each way the ring's bridge reaches."""
+            out, acc = [], 0.0
+            for a, b in zip(P, P[1:]):
+                L = math.dist(a, b)
+                for c, d in zip(R, R[1:]):
+                    t = _cross_t(a, b, c, d)
+                    if t is not None:
+                        q = math.radians(max(FLY_CROSS, _angle((b[0] - a[0], b[1] - a[1]), (d[0] - c[0], d[1] - c[1]))))
+                        out.append((acc + t * L, ring["w"] / 2 / math.sin(q) + w / 2 / math.tan(q) + 2.0))
+                acc += L
+            return out
+
+        under = [ri for ri, r in enumerate(roads) if r is not ring and not on_ring.intersection(r["p"])
+                 and any(math.dist(out_nodes[i], at) < 3 * UNDER_REACH for i in r["p"])
+                 and crossings([out_nodes[i] for i in r["p"]], r["w"])]
+        if not under:
+            raise SystemExit(f"underpasses: no road passes under the roundabout at {entry['at']}")
+        # OSM changes the road's name (so starts a new road) in the middle: follow each one right through.
+        starts = {roads[ri]["p"][0]: ri for ri in under}
+        ends = {roads[ri]["p"][-1] for ri in under}
+        uses = defaultdict(int)
+        for r in roads:
+            for i in set(r["p"]):
+                uses[i] += 1
+        for head in [ri for ri in under if roads[ri]["p"][0] not in ends]:
+            chain = [head]
+            while roads[chain[-1]]["p"][-1] in starts:
+                chain.append(starts[roads[chain[-1]]["p"][-1]])
+            ids = [i for k, ri in enumerate(chain) for i in roads[ri]["p"][1 if k else 0:]]
+            cover = crossings([out_nodes[i] for i in ids], roads[head]["w"])
+            lo, hi = min(s - h for s, h in cover), max(s + h for s, h in cover)
+            ramp = 1.5 * UNDER_DEPTH / FLY_GRADE
+            feet = lo - 5.0 - ramp, hi + 5.0 + ramp
+
+            def depth(s):
+                t = (s - feet[0]) / ramp if s < lo else (feet[1] - s) / ramp
+                t = max(0.0, min(1.0, t))
+                return UNDER_DEPTH * t * t * (3 - 2 * t)
+            # Where the road leaves the ground (its depth passes FLY_LOW), so the game's two levels meet at a point.
+            # The sunk road takes in the stretch before that over which the roads alongside move out (FLY_LEAD).
+            cut = feet[0] - FLY_LEAD - 2.0, feet[1] + FLY_LEAD + 2.0
+            low = next(k / 100 for k in range(int(ramp * 100)) if depth(feet[0] + k / 100) >= FLY_LOW)
+            start = 0.0
+            for ri in list(chain):
+                r = roads[ri]
+                L = sum(math.dist(out_nodes[i], out_nodes[j]) for i, j in zip(r["p"], r["p"][1:]))
+                a, b = max(0.0, cut[0] - start), min(L, cut[1] - start)
+                if (ri == head and cut[0] < 0) or (ri == chain[-1] and cut[1] > start + L):
+                    raise SystemExit(f"underpasses: no room for the ramps at {entry['at']}")
+                p = r["p"]
+                i0 = _node_at(p, out_nodes, a) if a > 0 else 0
+                i1 = _node_at(p, out_nodes, b) if b < L else len(p) - 1
+                before, part, after = p[:i0 + 1], p[i0:i1 + 1], p[i1:]
+                joined = [i for i in part if uses[i] > (2 if i in (ids[0], p[0], p[-1]) else 1)]
+                if joined:
+                    raise SystemExit(f"underpasses: a road joins the ramps at {out_nodes[joined[0]]}")
+                low_road = {k: v for k, v in r.items() if k != "was"}
+                low_road["p"] = part
+                _densify(low_road, out_nodes, FLY_STEP)
+                for s in (feet[0] + low, feet[1] - low):
+                    if start + a < s < start + b:
+                        _node_at(low_road["p"], out_nodes, s - start - a)
+                S = [start + a]
+                for i, j in zip(low_road["p"], low_road["p"][1:]):
+                    S.append(S[-1] + math.dist(out_nodes[i], out_nodes[j]))
+                low_road["rise"] = [
+                    -(FLY_LOW - 0.01) if min(abs(s - feet[0] - low), abs(s - feet[1] + low)) < 0.6
+                    else -round(depth(s), 2) or 0 for s in S]
+                rest = [q for q in (before, after) if len(q) > 1]
+                pieces = [{**r, "p": q} for q in rest] + [low_road]
+                for q in pieces[1:]:
+                    q.pop("was", None)
+                    q["part"] = 1
+                roads[ri] = pieces[0]
+                for q in pieces[1:]:
+                    if ri in big:
+                        big.add(len(roads))
+                    roads.append(q)
+                sunk.append(len(roads) - 1 if len(pieces) > 1 else ri)
+                start += L
+    return sunk
+
+
+def raise_flyovers(roads, out_nodes, sunk=()):
     """Marks each flyover's deck height ("rise", metres above the ground at each of its points) and moves the
-    ground roads alongside it out from under its ramps. Returns how many flyovers there are."""
+    ground roads alongside it, and alongside the `sunk` roads of underpasses, out from under its ramps. Returns how
+    many flyovers there are."""
     def pts(r):
         return [out_nodes[i] for i in r["p"]]
 
@@ -446,7 +614,7 @@ def raise_flyovers(roads, out_nodes):
         f["rise"] = [round(rise(s), 2) for s in S]
 
     decks = []
-    for fi, _ in flyovers:
+    for fi in [fi for fi, _ in flyovers] + list(sunk):
         f = roads[fi]
         P = pts(f)
         S = [0.0]
@@ -455,24 +623,33 @@ def raise_flyovers(roads, out_nodes):
         decks.append((f, P, S))
     if not decks:
         return 0
-    # The two halves of a dual flyover share one deck: each point takes the higher of the two rises there.
+    under = {id(roads[fi]) for fi in sunk}
+    # How far an underpass's or a flyover's edge is past its road's.
+    margin = {id(f): UNDER_MARGIN + UNDER_RAIL if id(f) in under else FLY_MARGIN for f, _, _ in decks}
+    # The two halves of a dual flyover share one deck: each point takes the higher of the two rises there (the
+    # deeper of the two in an underpass's cutting).
     raw = [list(f["rise"]) for f, _, _ in decks]
     for k, (f, P, S) in enumerate(decks):
         for j, p in enumerate(P):
             for m, (g, Q, _) in enumerate(decks):
-                if m == k:
+                if m == k or (id(f) in under) != (id(g) in under):
                     continue
                 d, q = min((seg_dist(p[0], p[1], a, b), i) for i, (a, b) in enumerate(zip(Q, Q[1:])))
                 if d < 12.0:
                     a, b = Q[q], Q[q + 1]
                     L2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 or 1.0
                     t = max(0.0, min(1.0, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / L2))
-                    f["rise"][j] = max(f["rise"][j], round(raw[m][q] + (raw[m][q + 1] - raw[m][q]) * t, 2))
+                    pick = min if id(f) in under else max
+                    f["rise"][j] = pick(f["rise"][j], round(raw[m][q] + (raw[m][q + 1] - raw[m][q]) * t, 2))
+        if id(f) in under:
+            # The point where the road leaves the ground stays just short of FLY_LOW (see sink_roads).
+            f["rise"] = [FLY_LOW * -1 + 0.01 if 0 <= -h - FLY_LOW < 0.06 else h for h in f["rise"]]
     # How far the ground roads alongside have moved out, by distance along each flyover: fully out wherever
-    # the ramp stands FLY_LOW or more above the ground, easing in over FLY_LEAD metres before that.
+    # the ramp stands FLY_LOW or more above the ground, easing in over FLY_LEAD metres before that. Beside an
+    # underpass they are out from where its road first sinks: the ground is open from there.
     ease = []
     for f, P, S in decks:
-        up = [s for s, h in zip(S, f["rise"]) if h >= FLY_LOW]
+        up = [s for s, h in zip(S, f["rise"]) if h >= FLY_LOW or h < 0]
         ease.append((up[0], up[-1]))
 
     def nearest(x, y):
@@ -502,7 +679,7 @@ def raise_flyovers(roads, out_nodes):
     deck_boxes = [box(P, reach) for _, P, _ in decks]
     ends = {f["p"][k] for f, _, _ in decks for k in (0, -1)}
     for g in roads:
-        if g.get("br") or g.get("rb"):
+        if g.get("br") or g.get("rb") or id(g) in under:
             continue
         # Map C2b: a road nowhere within reach of a deck has nothing to move.
         if not any(overlap(box(pts(g)), b) for b in deck_boxes):
@@ -531,7 +708,7 @@ def raise_flyovers(roads, out_nodes):
             cy = sum(q[1][1] for q in group) / len(group)
             spread = max(math.dist(q[1], foot) for q in group)
             nx, ny = -u[1], u[0]
-            need = spread / 2 + f["w"] / 2 + FLY_MARGIN + g["w"] / 2 + FLY_GAP
+            need = spread / 2 + f["w"] / 2 + margin[id(f)] + g["w"] / 2 + FLY_GAP
             moves.append((ni, cx, cy, nx, ny, (x - cx) * nx + (y - cy) * ny, need * h))
         if not moves:
             continue
@@ -541,7 +718,7 @@ def raise_flyovers(roads, out_nodes):
             if off * side >= want:
                 continue
             out_nodes[ni] = [round(cx + nx * side * want, 1), round(cy + ny * side * want, 1)]
-    return len(decks)
+    return len(flyovers)
 
 
 def road_dist(r, out_nodes, x, y):
@@ -1534,10 +1711,13 @@ def place_potholes(out_nodes, roads, roundabouts, junctions):
     for j in junctions:
         jgrid[cell(j["x"], j["y"], POTHOLE_CLEAR_JUNCTION)].append(j)
     for r in roads:
-        if r.get("rb") or r.get("rise"):
+        if r.get("rb") or r.get("part") or (r.get("rise") and "was" not in r):
             continue
         every = POTHOLE_EVERY_MAJOR if r["w"] >= 10 else POTHOLE_EVERY_MINOR
-        pts = [out_nodes[i] for i in r["p"]]
+        # GERI-1: near an underpass, along the road as it was before it was cut and moved, so the potholes of every
+        # road after it stay where they were; the ones that aren't on the road any more are left out.
+        was = r.get("was")
+        pts = was or [out_nodes[i] for i in r["p"]]
         nxt = rnd.uniform(0.3, 1.0) * every
         run = 0.0
         for a, b in zip(pts, pts[1:]):
@@ -1555,6 +1735,8 @@ def place_potholes(out_nodes, roads, roundabouts, junctions):
                 ux, uy = dx / seg, dy / seg
                 x = a[0] + dx * t - uy * side * room
                 y = a[1] + dy * t + ux * side * room
+                if was and (r.get("rise") or road_dist(r, out_nodes, x, y) > room + 0.3):
+                    continue
                 if any(math.hypot(x - j["x"], y - j["y"]) < POTHOLE_CLEAR_JUNCTION
                        for j in near(jgrid, x, y, POTHOLE_CLEAR_JUNCTION)):
                     continue
@@ -1620,7 +1802,7 @@ def place_kerbs(roads, out_nodes, big, paths, canopies, grid, cell):
     Side kerbs open wherever another road, a service road or path, or a filling station's forecourt meets them,
     and never stand on a road. A median opens only where a road crosses between the two halves (it has points
     on both), which is where the road network lets the keke cross too. Up on a flyover's deck only the deck's
-    own roads count, and the deck has parapets instead of side kerbs."""
+    own roads count, and the deck has parapets instead of side kerbs; an underpass's cutting is the same."""
     S = 20.0
     segs = []
     seg_grid = {}
@@ -1630,7 +1812,7 @@ def place_kerbs(roads, out_nodes, big, paths, canopies, grid, cell):
             a, b = out_nodes[u], out_nodes[v]
             if a == b:
                 continue
-            up = bool(rise) and max(rise[i], rise[i + 1]) >= FLY_LOW
+            up = bool(rise) and max(abs(rise[i]), abs(rise[i + 1])) >= FLY_LOW
             segs.append((ri, a, b, r["w"] / 2, up))
             k = len(segs) - 1
             for gx in range(math.floor((min(a[0], b[0]) - 8) / S), math.floor((max(a[0], b[0]) + 8) / S) + 1):
@@ -1672,7 +1854,7 @@ def place_kerbs(roads, out_nodes, big, paths, canopies, grid, cell):
 
     def rise_at(r, i, t):
         rise = r.get("rise")
-        return rise[i] + (rise[i + 1] - rise[i]) * t if rise else 0.0
+        return abs(rise[i] + (rise[i + 1] - rise[i]) * t) if rise else 0.0
 
     def parallel(k, ux, uy):
         """A main road's piece running within 25 degrees of (ux, uy): the same carriageway or its other half."""
@@ -2133,7 +2315,8 @@ def main(src, dst, overrides_path=None):
             roundabouts.append({"x": round(cx, 1), "y": round(cy, 1), "r": round(r, 1), "ids": set(ids)})
 
     big.update(add_flyovers(roads, out_nodes, overrides.get("flyovers", []), proj))
-    flyover_count = raise_flyovers(roads, out_nodes)
+    sunk = sink_roads(roads, out_nodes, roundabouts, big, overrides.get("underpasses", []), proj)
+    flyover_count = raise_flyovers(roads, out_nodes, sunk)
 
     name_report = None
     if overrides_path:
@@ -2449,6 +2632,9 @@ def main(src, dst, overrides_path=None):
     if junctions is not None:
         zone["junctions"] = junctions
         zone["potholes"] = place_potholes(out_nodes, roads, roundabouts, junctions)
+        for r in roads:
+            r.pop("was", None)
+            r.pop("part", None)
         zone["trees"] = trees
         zone["rivers"] = rivers
         zone["fronts"] = fronts
@@ -2496,7 +2682,7 @@ def main(src, dst, overrides_path=None):
           f" canopies={len(canopies)} (cleared {cleared}) stalls={len(stalls)}"
           + (f" junctions={len(junctions)} potholes={pothole_count}"
              f" terrain={zone['terrain']['cols']}x{zone['terrain']['rows']}"
-             f" relief={relief} m flyovers={flyover_count}"
+             f" relief={relief} m flyovers={flyover_count} sunk={len(sunk)}"
              f" kerbs={round(sum(math.hypot(k[2] - k[0], k[3] - k[1]) for k in kerbs))} m"
              f" medians={round(sum(math.hypot(k[2] - k[0], k[3] - k[1]) for k in medians))} m"
              + (f" cover={zone['cover']['cols']}x{zone['cover']['rows']}" if "cover" in zone else "")

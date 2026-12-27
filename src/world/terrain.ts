@@ -13,6 +13,7 @@
  */
 import type { Flyovers } from './flyovers';
 import { onDeck, type Bridge, type Channels } from './rivers';
+import type { Underpasses } from './underpass';
 import type { TerrainPatch, ZoneGrid, ZoneTerrain } from './zone';
 
 /** Side of the cells the bridges' decks are looked up in. */
@@ -109,7 +110,7 @@ export class Terrain {
   /**
    * Height of the surface at world (x, y), in game metres: a bridge's deck where there is one, else the
    * ground. Outside the grid, the nearest edge. R3b: on `level` 1, a flyover's deck where there is one (and
-   * on both levels the shared foot of its ramps).
+   * on both levels the shared foot of its ramps). GERI-1: in an underpass's cutting, the road down there.
    */
   heightAt(x: number, y: number, level = 0): number {
     return this.underFlyover(x, y) + (this.fly ? this.fly.lift(x, y, level) : 0);
@@ -125,6 +126,11 @@ export class Terrain {
   /** R3b: the flyovers whose decks stand on ramps above the ground; `heightAt` on level 1 is their deck. */
   setFlyovers(fly: Flyovers): void {
     this.fly = fly;
+  }
+
+  /** GERI-1: the underpasses' cuttings, if there are any. */
+  get underpasses(): Underpasses | null {
+    return this.fly?.under ?? null;
   }
 
   /** Height of the ground at (x, y) before the rivers were cut: a bridge's deck, wherever the deck is. */

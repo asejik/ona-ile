@@ -83,8 +83,8 @@ describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
     const south = near(1719, -3988);
     expect(south).toHaveLength(2);
     for (const f of south) expect(f.along.at(-1)).toBeGreaterThan(250);
-    // Ibrahim Taiwo Road's bridge has side streets joining 30 m from its ends, and the bridges at the Airport
-    // Road / Asa Dam Road roundabout are pieces of its ring: no room for ramps, so they stay on the ground.
+    // Ibrahim Taiwo Road's bridge has side streets joining 30 m from its ends: no room for ramps, so it stays on
+    // the ground. At Geri-Alimi the roundabout stays down and the main road goes under it (underpass.test.ts).
     expect(near(-2324, -489)).toHaveLength(0);
     expect(near(-4421, -2451)).toHaveLength(0);
     // The flyover at the Unity Roundabout, near Challenge, comes from the overrides: OSM doesn't have it.

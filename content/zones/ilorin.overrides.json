@@ -1,5 +1,5 @@
 {
-  "_about": "Hand-checked fixes applied on top of the OSM extract by tools/build_zone.py. Edit this file, then run npm run zone. Never edit public/zones/ by hand. roundaboutNames: the roundabout's index (as listed by npm run zone) -> its local name. areas: {name, lat, lon} for neighbourhood names that signposts can point to. places: {name, lat, lon} for a pickup or notebook place OSM has on the wrong building; with model and faces: [lat, lon], the building there gets that hand-made model, its front on the wall towards that point, and yard: metres of open ground before it, with no other building. flyovers: flyovers OSM doesn't have yet, as the points of each half.",
+  "_about": "Hand-checked fixes applied on top of the OSM extract by tools/build_zone.py. Edit this file, then run npm run zone. Never edit public/zones/ by hand. roundaboutNames: the roundabout's index (as listed by npm run zone) -> its local name. areas: {name, lat, lon} for neighbourhood names that signposts can point to. places: {name, lat, lon} for a pickup or notebook place OSM has on the wrong building; with model and faces: [lat, lon], the building there gets that hand-made model, its front on the wall towards that point, and yard: metres of open ground before it, with no other building. flyovers: flyovers OSM doesn't have yet, as the points of each half. underpasses: a point (lat, lon) in a roundabout whose bridges OSM marks: the main road that passes below it sinks into a cutting.",
   "roadNames": {
     "Beeluxury.ng": "Sabo Oke Road",
     "High Court road": "High Court Road",
@@ -86,6 +86,12 @@
           [8.483828, 4.602508]
         ]
       ]
+    }
+  ],
+  "underpasses": [
+    {
+      "_about": "Geri-Alimi. OpenStreetMap has the roundabout on two short bridges with Airport Road and Abdul Aziz Attah Road passing below. Public news reports (2016 to 2022) call it a split diamond underpass with two bridges, a roundabout and retaining walls, opened in 2019. How deep it is and how long its ramps are is ours, made up to fit the game's vehicles.",
+      "at": [8.4628, 4.5208]
     }
   ]
 }

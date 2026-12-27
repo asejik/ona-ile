@@ -8,6 +8,7 @@ import type { Stall } from '../world/roadside';
 import type { Warden } from '../sim/wardens';
 import type { Tree } from '../world/props';
 import type { Terrain } from '../world/terrain';
+import { UNDER_DECK } from '../world/underpass';
 import type { Zone, ZonePothole } from '../world/zone';
 import {
   VERTEX_COLOURS,
@@ -185,6 +186,18 @@ export function createScene(
     return m;
   });
 
+  /** How high the camera may be, for a keke down in an underpass: below any bridge from just ahead of it back. */
+  const ceiling = (x: number, y: number, ex: number, ey: number): number => {
+    const under = terrain.underpasses;
+    let top = Infinity;
+    if (!under?.list.length) return top;
+    for (let t = -0.4; t <= 1.21; t += 0.1) {
+      const [u, v] = [x + (ex - x) * t, y + (ey - y) * t];
+      if (under.bridged(u, v)) top = Math.min(top, terrain.heightAt(u, v) - UNDER_DECK - 0.6);
+    }
+    return top;
+  };
+
   let camYaw: number | null = null;
   let shake = 0;
   let time = 0;
@@ -266,8 +279,11 @@ export function createScene(
       const k = camera.position.lengthSq() === 0 ? 1 : 1 - Math.exp(-10 * dt);
       camera.position.x += (cx - camera.position.x) * k;
       camera.position.z += (-cy - camera.position.z) * k;
-      // Above the keke, and never inside a hill behind it.
-      const camY = Math.max(gy + height, ground(camera.position.x, -camera.position.z) + 1.6);
+      // Above the keke, and never inside a hill behind it; GERI-1: nor in a bridge over an underpass, which it
+      // passes under with the keke.
+      const [ex, ey] = [camera.position.x, -camera.position.z];
+      const roof = level ? ceiling(p.x, p.y, ex, ey) : Infinity;
+      const camY = Math.min(roof, Math.max(gy + height, terrain.heightAt(ex, ey, level) + 1.6));
       camera.position.y += (camY - camera.position.y) * k;
       if (shake > 0) {
         camera.position.x += (Math.random() - 0.5) * shake;

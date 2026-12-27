@@ -83,6 +83,7 @@ export function lowPosts(plates: SignPlate[], blades: SignBlade[]): Pick<SignPos
  * whether a spot is inside a building or by a tree; kiosks keep clear of junction corners (props.ts).
  * Roundabouts carry their posts on the island, either side of the warden in the middle. `underDeck` says whether
  * a flyover is overhead: corner posts keep out from under it, and posts on an island below one are short.
+ * `inCutting` says whether the ground is open there for an underpass (GERI-1): no post stands in it.
  */
 export function placeSignPosts(
   zone: Pick<Zone, 'roundabouts' | 'junctions'>,
@@ -91,10 +92,11 @@ export function placeSignPosts(
   blocked: (x: number, y: number) => boolean,
   only: (j: ZoneJunction) => boolean = () => true,
   underDeck: (x: number, y: number) => boolean = () => false,
+  inCutting: (x: number, y: number) => boolean = () => false,
 ): SignPost[] {
   const posts: SignPost[] = [];
   const clear = (x: number, y: number) =>
-    roads.nearest(x, y).dist > KERB_CLEAR && !blocked(x, y) && !underDeck(x, y);
+    roads.nearest(x, y).dist > KERB_CLEAR && !blocked(x, y) && !underDeck(x, y) && !inCutting(x, y);
 
   for (const j of zone.junctions) {
     if (!only(j)) continue;
@@ -106,8 +108,12 @@ export function placeSignPosts(
       // Up to two posts (DESIGN: at most three blades a post), on opposite sides of the island.
       const blades = pickBlades(j.exits);
       const more = pickBlades(j.exits.filter((e) => e.to && !blades.some((b) => b.to === e.to)));
-      const a = rad(widestGapAngles(j)[0]!);
+      let a = rad(widestGapAngles(j)[0]!);
       const off = island.island * 0.6;
+      // An underpass runs through the island: on round it to where both posts have ground to stand on.
+      const open = (h: number) =>
+        [h, h + Math.PI].some((k) => inCutting(rb.x + Math.cos(k) * off, rb.y + Math.sin(k) * off));
+      for (let k = 0; k < 12 && open(a); k++) a += Math.PI / 12;
       const at = (turn: number) => ({
         x: rb.x + Math.cos(a + turn) * off,
         y: rb.y + Math.sin(a + turn) * off,

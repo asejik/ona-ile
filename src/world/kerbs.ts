@@ -25,9 +25,9 @@ export function stripPolygon([x0, y0, x1, y1]: KerbPiece, half: number): number[
   return [x0 - nx, y0 - ny, x1 - nx, y1 - ny, x1 + nx, y1 + ny, x0 + nx, y0 + ny];
 }
 
-/** True when a piece is up on a flyover's deck rather than on the ground. */
+/** True when a piece is up on a flyover's deck, or down in an underpass, rather than on the ground. */
 export function onDeck([x0, y0, x1, y1]: KerbPiece, fly?: Flyovers): boolean {
-  return !!fly && fly.riseAt((x0 + x1) / 2, (y0 + y1) / 2) >= FLY_LOW;
+  return !!fly && fly.offGround((x0 + x1) / 2, (y0 + y1) / 2) >= FLY_LOW;
 }
 
 /** An area's kerbs and medians as solid strips, on the ground and up on a flyover's deck. */

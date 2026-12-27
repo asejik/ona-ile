@@ -6,6 +6,7 @@
  */
 import type { Warden } from '../sim/wardens';
 import type { Island } from '../world/props';
+import { roadLevel } from '../world/underpass';
 import type { Vec2, Zone, ZoneArea } from '../world/zone';
 import { drawMark, drawRoadLabel, labelSpots, strokeRoute, type Box, type MapMark } from './mapdraw';
 
@@ -106,11 +107,11 @@ export function createMinimap(
     const list = [...ids].sort((a, b) => a - b).map((i) => zone.roads[i]!);
     g.lineCap = 'round';
     g.lineJoin = 'round';
-    /** R3b: flyovers go over the roads and islands below them. */
-    const strokeRoads = (above: boolean) => {
+    /** R3b: flyovers go over the roads and islands below them, and underpasses below them all (GERI-1). */
+    const strokeRoads = (level: -1 | 0 | 1) => {
       for (const pass of [0, 1]) {
         for (const rd of list) {
-          if (!rd.rise === above) continue;
+          if (roadLevel(rd) !== level) continue;
           g.strokeStyle = pass ? (rd.w >= 10 ? '#3F3B37' : '#5D564F') : '#2A2622';
           g.lineWidth = (rd.w + (pass ? 0 : 2.4)) * PPM;
           g.beginPath();
@@ -123,16 +124,21 @@ export function createMinimap(
         }
       }
     };
-    strokeRoads(false);
+    strokeRoads(-1);
+    strokeRoads(0);
     g.fillStyle = '#6F8F3A';
     for (const isl of islands) {
       if (Math.abs(isl.x - (x0 + size / 2)) > size || Math.abs(isl.y - (y1 - size / 2)) > size) continue;
       g.beginPath();
-      for (let k = 0; k < isl.poly.length; k += 2) g.lineTo(X(isl.poly[k]!), Y(isl.poly[k + 1]!));
-      g.closePath();
+      for (const part of isl.parts) {
+        for (let k = 0; k < part.length; k += 2)
+          if (k) g.lineTo(X(part[k]!), Y(part[k + 1]!));
+          else g.moveTo(X(part[k]!), Y(part[k + 1]!));
+        g.closePath();
+      }
       g.fill();
     }
-    strokeRoads(true);
+    strokeRoads(1);
     return pic;
   };
 
