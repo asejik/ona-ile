@@ -41,6 +41,20 @@ const TABLE = { along: 0.75, deep: 0.35 };
 const BEHIND_TABLE = 0.95;
 const STALL_GAP = 4;
 
+/** A trader's table with its middle at (x, y), facing `h`. */
+export function stallAt(x: number, y: number, h: number, shed: boolean, look: number): Stall {
+  // Along the table: a quarter turn to the right of the way it faces, as beside a road.
+  const [ux, uy] = [Math.sin(h), -Math.cos(h)];
+  const { along: a, deep: b } = TABLE;
+  const poly = [
+    [-a, -b],
+    [a, -b],
+    [a, b],
+    [-a, b],
+  ].flatMap(([p, q]) => [x + ux * p! - uy * q!, y + uy * p! + ux * q!]);
+  return { x, y, h, shed, look, poly };
+}
+
 /**
  * The stalls whose middle is in `region`. `blocked(x, y, r)` says whether anything solid is within r metres;
  * `kiosks` are the middles of the kiosks in and just outside the region.

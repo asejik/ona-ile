@@ -17,7 +17,8 @@ import {
 } from './props';
 import { POLE_R, type Pole } from './poles';
 import type { RoadNetwork } from './roads';
-import { placeStalls, stallSeller, type Stall, type Stand } from './roadside';
+import { yardTraders } from './postoffice';
+import { placeStalls, stallAt, stallSeller, type Stall, type Stand } from './roadside';
 import { placeSignPosts, type SignPost } from './signs';
 import type { Zone, ZoneArea, ZoneJunction } from './zone';
 
@@ -26,6 +27,8 @@ export interface Furnished {
   kiosks: Kiosk[];
   /** Traders' tables, and the people who sell at them and at the kiosks (REAL-2). */
   stalls: Stall[];
+  /** The traders in the yard before the General Post Office (REAL-1), back from the road. */
+  yard: Stall[];
   sellers: Stand[];
   posts: SignPost[];
   /** The electricity poles that stand here (REAL-2). */
@@ -137,6 +140,17 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
     junctions,
     kiosksIn(around).map((k) => middle(k.poly)),
   );
+  // The umbrella traders in the yard before the General Post Office (REAL-1), clear of the ones by the road.
+  const yard: Stall[] = [];
+  for (const [bi, [, i]] of area.models) {
+    const p = area.buildings[bi]!.slice(1);
+    const j = (i + 1) % (p.length / 2);
+    yardTraders(p[2 * i]!, p[2 * i + 1]!, p[2 * j]!, p[2 * j + 1]!).forEach(([x, y, h], k) => {
+      if (roads.nearest(x, y).dist < 2 || solid.collide(x, y, 1.2).hit || nearTree(x, y, 1.6)) return;
+      if (nearPole(x, y, STALL_POLE_CLEAR) || stalls.some((s) => Math.hypot(s.x - x, s.y - y) < 3)) return;
+      yard.push(stallAt(x, y, h, false, hashRandom(k, bi, 0x91)));
+    });
+  }
   const posts = placeSignPosts(
     { roundabouts: zone.roundabouts, junctions: area.junctions },
     roads,
@@ -149,7 +163,7 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
   const trees = realTrees(area, (x, y) => solid.collide(x, y, 0.8).hit || fly.over(x, y, TREE_DECK_CLEAR));
   // A pole stands where there is room for it, so a wire knows from the data alone whether its other end does.
   const poles = (ctx.poles?.(col, row) ?? []).filter((p) => poleStands(ctx, p, nearTree));
-  const sellers = stalls.map(stallSeller);
+  const sellers = [...stalls, ...yard].map(stallSeller);
   for (const k of kiosks) {
     // Two kiosks in three have their seller out beside them, facing the road.
     const { x, y } = middle(k.poly);
@@ -167,13 +181,14 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
     area,
     kiosks,
     stalls,
+    yard,
     sellers,
     posts,
     poles,
     trees,
     solid: [
       ...kiosks.map((k) => k.poly),
-      ...stalls.map((s) => s.poly),
+      ...[...stalls, ...yard].map((s) => s.poly),
       ...posts.map((p) => circlePolygon(p.x, p.y, 0.25, 6)),
       ...poles.map((p) => circlePolygon(p.x, p.y, POLE_R, 6)),
     ],

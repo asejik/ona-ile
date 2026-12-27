@@ -137,6 +137,8 @@ export interface ZoneArea {
   worship: [number, 0 | 1][];
   /** Banks and eateries: [building index, 0 bank or 1 eatery]. Generic boards, never a real name. */
   shops: [number, 0 | 1][];
+  /** Hand-made models (REAL-1): [building index, [0 the General Post Office, its front wall as in `fronts`]]. */
+  models: [number, [0, number]][];
   /** Compound walls along the streets: [x0, y0, x1, y1]. */
   walls: [number, number, number, number][];
   /** Metal gates in the compound walls: [x0, y0, x1, y1], along the wall they stand in. */
@@ -164,6 +166,7 @@ export const AREA_PARTS = [
   'fronts',
   'worship',
   'shops',
+  'models',
   'walls',
   'gates',
   'trees',
@@ -209,6 +212,7 @@ export function mergeAreas(areas: Iterable<ZoneArea>): ZoneArea {
     fronts: [],
     worship: [],
     shops: [],
+    models: [],
     walls: [],
     gates: [],
     trees: [],
@@ -225,6 +229,7 @@ export function mergeAreas(areas: Iterable<ZoneArea>): ZoneArea {
     out.fronts.push(...a.fronts);
     out.worship.push(...a.worship.map(([bi, k]): [number, 0 | 1] => [bi + base, k]));
     out.shops.push(...a.shops.map(([bi, k]): [number, 0 | 1] => [bi + base, k]));
+    out.models.push(...a.models.map(([bi, m]): [number, [0, number]] => [bi + base, m]));
     out.walls.push(...a.walls);
     out.gates.push(...a.gates);
     out.trees.push(...a.trees);
@@ -323,6 +328,7 @@ export function parseZone(data: unknown): Zone {
     gates: Array.isArray(z.gates) ? z.gates : [],
     worship: Array.isArray(z.worship) ? z.worship : [],
     shops: Array.isArray(z.shops) ? z.shops : [],
+    models: Array.isArray(z.models) ? z.models : [],
     areas: Array.isArray(z.areas) ? z.areas : [],
     canopies: Array.isArray(z.canopies) ? z.canopies : [],
     stalls: Array.isArray(z.stalls) ? z.stalls : [],
