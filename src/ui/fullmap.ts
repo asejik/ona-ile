@@ -198,6 +198,11 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
       placed.push({ x0: sx - size / 2, y0: sy - size / 2, x1: sx + size / 2, y1: sy + size / 2 });
     }
 
+    // Neighbourhood names, level and larger than the roads'.
+    for (const [name, x, y] of zone.areas) {
+      if (x > vx0 && x < vx1 && y > vy0 && y < vy1) drawRoadLabel(g, name, X(x), Y(y), 0, 16 * dpr, placed);
+    }
+
     // Road names: as many as fit, each road repeated no closer than REPEAT_PX.
     const px = 13 * dpr;
     const shown = new Map<string, { x: number; y: number }[]>();
