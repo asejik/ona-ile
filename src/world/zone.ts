@@ -135,6 +135,8 @@ export interface ZoneArea {
   fronts: number[];
   /** Places of worship from OpenStreetMap: [building index, 0 mosque or 1 church]. */
   worship: [number, 0 | 1][];
+  /** Banks and eateries: [building index, 0 bank or 1 eatery]. Generic boards, never a real name. */
+  shops: [number, 0 | 1][];
   /** Compound walls along the streets: [x0, y0, x1, y1]. */
   walls: [number, number, number, number][];
   /** Metal gates in the compound walls: [x0, y0, x1, y1], along the wall they stand in. */
@@ -161,6 +163,7 @@ export const AREA_PARTS = [
   'buildings',
   'fronts',
   'worship',
+  'shops',
   'walls',
   'gates',
   'trees',
@@ -205,6 +208,7 @@ export function mergeAreas(areas: Iterable<ZoneArea>): ZoneArea {
     buildings: [],
     fronts: [],
     worship: [],
+    shops: [],
     walls: [],
     gates: [],
     trees: [],
@@ -220,6 +224,7 @@ export function mergeAreas(areas: Iterable<ZoneArea>): ZoneArea {
     out.buildings.push(...a.buildings);
     out.fronts.push(...a.fronts);
     out.worship.push(...a.worship.map(([bi, k]): [number, 0 | 1] => [bi + base, k]));
+    out.shops.push(...a.shops.map(([bi, k]): [number, 0 | 1] => [bi + base, k]));
     out.walls.push(...a.walls);
     out.gates.push(...a.gates);
     out.trees.push(...a.trees);
@@ -283,6 +288,8 @@ export interface Zone extends ZoneArea {
   rivers: { w: number; p: [number, number][] }[];
   /** Map C1: where the per-area data lives. Null for a zone file that holds it all. */
   tiles: ZoneTiles | null;
+  /** Neighbourhood names for the big map: [name, x, y]. */
+  areas: [string, number, number][];
   /** C3b: the story's places on the kerbs, found at build time (tools/bake_places.mjs); null when the game must. */
   places: ZonePlaces | null;
 }
@@ -315,6 +322,8 @@ export function parseZone(data: unknown): Zone {
     walls: Array.isArray(z.walls) ? z.walls : [],
     gates: Array.isArray(z.gates) ? z.gates : [],
     worship: Array.isArray(z.worship) ? z.worship : [],
+    shops: Array.isArray(z.shops) ? z.shops : [],
+    areas: Array.isArray(z.areas) ? z.areas : [],
     canopies: Array.isArray(z.canopies) ? z.canopies : [],
     stalls: Array.isArray(z.stalls) ? z.stalls : [],
     tiles: z.tiles && typeof z.tiles.size === 'number' && Array.isArray(z.tiles.keys) ? z.tiles : null,

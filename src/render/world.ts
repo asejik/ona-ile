@@ -904,14 +904,29 @@ function windowTexture(floorH: number): THREE.CanvasTexture {
   return repeating(c);
 }
 
+/** Boards on banks and eateries: what they are, never whose (0 bank, 1 eatery, as in the zone's `shops`). */
+const SHOP_WORDS = [
+  { text: 'BANK', board: '#1F3A5F', ink: '#F7F4EC' },
+  { text: 'FOOD IS READY', board: '#B5402F', ink: '#FFF6E4' },
+];
+/** Each word's board in the shop texture, in pixels. */
+const WORD_W = 256;
+const WORD_H = 64;
+/** The board's height on the wall, in metres. */
+const WORD_BOARD = 0.7;
+
 /**
- * One shop bay: a rolling shutter between cement pillars, and a white band at the top for signboards
- * (tinted by vertex colour).
+ * The bottom half is one shop bay: a rolling shutter between cement pillars, and a white band at the top for
+ * signboards (tinted by vertex colour). The top half holds the word boards, side by side.
  */
 function shopTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = c.height = 64;
+  c.width = WORD_W * SHOP_WORDS.length;
+  c.height = WORD_H * 2;
   const g = c.getContext('2d')!;
+  g.save();
+  g.translate(0, WORD_H);
+  g.scale(c.width / 64, 1);
   g.fillStyle = '#FFFFFF';
   g.fillRect(0, 0, 64, 64);
   g.fillStyle = '#CFC8BA';
@@ -920,7 +935,22 @@ function shopTexture(): THREE.CanvasTexture {
   g.fillRect(6, 10, 52, 54);
   g.fillStyle = '#737A82';
   for (let y = 12; y < 64; y += 3) g.fillRect(6, y, 52, 1);
-  return repeating(c);
+  g.restore();
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  SHOP_WORDS.forEach((w, i) => {
+    g.fillStyle = w.board;
+    g.fillRect(i * WORD_W, 0, WORD_W, WORD_H);
+    g.fillStyle = w.ink;
+    g.font = '800 46px "Baloo 2", sans-serif';
+    // Shrink the text to the board, with a margin at each end.
+    const fit = Math.min(1, (WORD_W - 24) / g.measureText(w.text).width);
+    g.font = `800 ${Math.floor(46 * fit)}px "Baloo 2", sans-serif`;
+    g.fillText(w.text, (i + 0.5) * WORD_W, WORD_H / 2 + 3);
+  });
+  const t = repeating(c);
+  t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
 }
 
 function repeating(c: HTMLCanvasElement): THREE.CanvasTexture {
@@ -1104,6 +1134,7 @@ export function buildBuildings(
   };
 
   const worship = new Map(zone.worship);
+  const words = new Map(zone.shops);
   zone.buildings.forEach((b, bi) => {
     const levels = b[0]!;
     const p = b.slice(1);
@@ -1152,6 +1183,13 @@ export function buildBuildings(
     const mask = zone.fronts[bi] ?? 0;
     if (mask) {
       const n = p.length / 2;
+      const word = words.get(bi);
+      const wallLen = (i: number) =>
+        Math.hypot(p[2 * ((i + 1) % n)]! - p[2 * i]!, p[2 * ((i + 1) % n) + 1]! - p[2 * i + 1]!);
+      let widest = -1;
+      if (word !== undefined)
+        for (let i = 0; i < n && i < 31; i++)
+          if (mask & (1 << i) && (widest < 0 || wallLen(i) > wallLen(widest))) widest = i;
       for (let i = 0; i < n && i < 31; i++) {
         if (!(mask & (1 << i))) continue;
         const j = (i + 1) % n;
@@ -1165,6 +1203,7 @@ export function buildBuildings(
           base,
           [Math.max(fa, base - SHOP_DROP), Math.max(fb, base - SHOP_DROP)],
           hash(id, i),
+          i === widest ? word : undefined,
         );
       }
     }
@@ -1251,7 +1290,15 @@ export function buildBuildings(
  * Rolling shutters (some open, dark inside) and a signboard across a wall that faces a main road. The shutters
  * reach down to `foot`, the ground at each end, or the top of a high plinth.
  */
-function shopFront(t: Chunk, a: Pt, b: Pt, base: number, foot: [number, number], seed: number): void {
+function shopFront(
+  t: Chunk,
+  a: Pt,
+  b: Pt,
+  base: number,
+  foot: [number, number],
+  seed: number,
+  word?: number,
+): void {
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
   // Outward is to the right of a -> b on a counter-clockwise footprint.
   const ox = (b[1] - a[1]) / len;
@@ -1268,7 +1315,7 @@ function shopFront(t: Chunk, a: Pt, b: Pt, base: number, foot: [number, number],
     [foot[1], base + SHUTTER_TOP],
     shutter,
     shutter,
-    [0, 0, bays, 0.86],
+    [0, 0, bays, 0.43],
   );
   const sign = pick(SIGNS, seed >>> 5);
   const inset = Math.min(0.25, len * 0.1);
@@ -1284,8 +1331,17 @@ function shopFront(t: Chunk, a: Pt, b: Pt, base: number, foot: [number, number],
     [base + SHUTTER_TOP, base + SIGN_TOP],
     sign,
     sign,
-    [0.5, 0.94, 0.5, 0.94],
+    [0.5, 0.47, 0.5, 0.47],
   );
+  if (word === undefined) return;
+  // A bank's or eatery's word board, in the middle of the signboard and proud of it.
+  const w = Math.min((WORD_BOARD * WORD_W) / WORD_H, len - 2 * inset);
+  const h = (w * WORD_H) / WORD_W;
+  const at = (d: number): Pt => out([a[0] + ux * (len / 2 + d), a[1] + uy * (len / 2 + d)], 0.2);
+  const white = col('#FFFFFF');
+  const u = word / SHOP_WORDS.length;
+  const y: [number, number] = [base + SHUTTER_TOP - 0.05, base + SHUTTER_TOP - 0.05 + h];
+  quad(t, at(-w / 2), at(w / 2), y, y, white, white, [u, 0.505, u + 1 / SHOP_WORDS.length, 1]);
 }
 
 /** A round plastic water tank standing on a flat roof, if the footprint's middle is on the roof. */

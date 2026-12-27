@@ -113,6 +113,16 @@ describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
     }
   });
 
+  it('names its neighbourhoods on the big map, each once and inside the city', () => {
+    const [x0, y0, x1, y1] = city.bounds;
+    expect(city.areas.length).toBeGreaterThan(30);
+    expect(new Set(city.areas.map(([n]) => n)).size).toBe(city.areas.length);
+    for (const [name, x, y] of city.areas) {
+      expect(name, name).toMatch(/^[A-Z][A-Za-z-]+( [A-Z][a-z]+)*$/);
+      expect(x > x0 && x < x1 && y > y0 && y < y1, name).toBe(true);
+    }
+  });
+
   it('covers the whole city box', () => {
     const [x0, y0, x1, y1] = city.bounds;
     expect(x1 - x0).toBeGreaterThan(20_000);
@@ -204,10 +214,17 @@ describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
     expect(trees.length).toBeGreaterThan(400_000);
     expect(trees.filter((t) => outside(t)).length).toBeGreaterThan(trees.length * 0.9);
     expect(areas.flatMap((a) => a.walls).filter((w) => outside(w)).length).toBeGreaterThan(10_000);
-    // Landmarks only where OpenStreetMap has them: more mosques and churches than zone 1's.
+    // Landmarks only where OpenStreetMap or data/places has them: more mosques and churches than zone 1's.
     const worship = areas.flatMap((a) => a.worship);
     expect(worship.length).toBeGreaterThan(zone1.worship.length);
     expect(areas.flatMap((a) => a.canopies).length).toBeGreaterThan(zone1.canopies.length);
+    // Banks and eateries (data/places and OpenStreetMap) are buildings with a shop front, and no place of worship.
+    const words = areas.flatMap((a) => a.shops.map(([bi, k]) => ({ a, bi, k })));
+    for (const k of [0, 1]) expect(words.filter((w) => w.k === k).length).toBeGreaterThan(8);
+    for (const { a, bi } of words) {
+      expect(a.fronts[bi]).toBeGreaterThan(0);
+      expect(a.worship.some(([w]) => w === bi)).toBe(false);
+    }
   });
 
   it('stays inside its size budget', () => {

@@ -37,14 +37,16 @@ BBOX = (4.550, 8.476, 4.572, 8.494)  # zone 1's box: left, bottom, right, top (l
 # trees, shop fronts, walls, worship, canopies and stalls (Map C3a: the whole city box). `also` names more
 # OSM extracts in data/osm whose elements join the first (the first wins where both have one); story places are
 # looked up in the last of them, zone 1's, so they stay where zone 1 has them. `compact` writes the index's road
-# points compactly (see encode_index).
+# points compactly (see encode_index). `places` names a file in data/places (tools/fetch_places.py) with worship
+# places, filling stations, markets, banks and eateries OpenStreetMap lacks, and neighbourhood names.
 CITY_BOX = (4.45, 8.40, 4.64, 8.56)
 ZONES = {
     "zone1-post-office": {"title": "Post Office & Unity Road", "box": BBOX, "furnish": BBOX,
-                          "enrich": "zone1-post-office", "cover": "zone1-post-office", "also": [], "compact": False},
+                          "enrich": "zone1-post-office", "cover": "zone1-post-office", "also": [], "compact": False,
+                          "places": None},
     "ilorin": {"title": "Ilorin", "box": CITY_BOX, "furnish": CITY_BOX, "enrich": "ilorin", "cover": "ilorin",
                "also": ["ilorin-landmarks_2026-12-20.json.gz", "zone1-post-office_2026-11-07.json"],
-               "compact": True},
+               "compact": True, "places": "ilorin"},
 }
 SCALE = 1.0  # true size (owner, 2026-12-14): at 0.65, roads drawn at game width crushed real buildings
 FLOOR_H = 2.9  # metres per storey in game units
@@ -952,8 +954,8 @@ def shop_fronts_and_walls(buildings, roads, nodes, grid, cell, in_building):
 
 
 # ---------------- Landmarks (Map B2b) -----------------------------------
-# Places of worship, filling stations and markets come from OpenStreetMap points only: no mosque, church,
-# station or market is placed where the map doesn't show one.
+# Places of worship, filling stations and markets come from OpenStreetMap and, in the city, data/places: no mosque,
+# church, station or market is placed where neither shows one.
 WORSHIP_REACH = 25.0  # a point this close to a building's wall is that building
 WORSHIP_MIN_AREA = 40.0  # m2: smaller footprints are a gatehouse or shed, not the hall
 CANOPY = (7.0, 4.5)  # filling-station canopy half length (along the road) and half depth
@@ -1124,6 +1126,44 @@ def place_canopies(points, buildings, grid, cell):
     for bi in sorted(removed, reverse=True):
         buildings.pop(bi)
     return canopies, len(removed)
+
+
+EXTRA_NEAR = 60.0  # a place from data/places this close to one of its kind in OpenStreetMap is the same place
+SHOP_REACH = 40.0  # a bank or eatery is the building with a shop front this close to its point
+SHOP_KINDS = {"bank": 0, "eatery": 1}
+
+
+def extra_places(name, project, points):
+    """The places in data/places/<name>.json that `points` [(kind, x, y)] lacks, in the same form, and the
+    neighbourhood names [[name, x, y]]."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "places", f"{name}.json")
+    extra, areas = [], []
+    for kind, lon, lat, _, *named in load_json(path)["places"]:
+        x, y = project({"lon": lon, "lat": lat})
+        if kind == "area":
+            areas.append([named[0], round(x), round(y)])
+        elif not any(k == kind and math.hypot(px - x, py - y) < EXTRA_NEAR for k, px, py in points):
+            extra.append((kind, x, y))
+    return extra, areas
+
+
+def place_shops(points, buildings, fronts, worship):
+    """Banks and eateries: [[building index, 0 bank / 1 eatery]], the nearest building with a shop front."""
+    taken = {bi for bi, _ in worship}
+    out = {}
+    boxes = [(bi, min(b[1::2]), min(b[2::2]), max(b[1::2]), max(b[2::2]))
+             for bi, b in enumerate(buildings) if fronts[bi] and bi not in taken]
+    for kind, x, y in points:
+        if kind not in SHOP_KINDS:
+            continue
+        best = None
+        for bi, x0, y0, x1, y1 in boxes:
+            d = math.hypot(max(x0 - x, 0, x - x1), max(y0 - y, 0, y - y1))
+            if d <= SHOP_REACH and bi not in out and (best is None or d < best[0]):
+                best = (d, bi)
+        if best is not None:
+            out[best[1]] = SHOP_KINDS[kind]
+    return [[bi, k] for bi, k in sorted(out.items())]
 
 
 def place_landmarks(points, buildings, fronts, walls, gates, trees, canopies, grid, cell, in_building):
@@ -1837,7 +1877,7 @@ def write_tiles(zone, folder, compact=False):
         t = tiles.setdefault(k, {n: [] for n in TILE_PARTS})
         return t[name]
 
-    worship = dict(zone.get("worship", []))
+    worship, shops = dict(zone.get("worship", [])), dict(zone.pop("shops", []))
     fronts = zone.get("fronts") or [0] * len(zone["buildings"])
     for bi, b in enumerate(zone["buildings"]):
         k = key(*centre(b))
@@ -1846,6 +1886,8 @@ def write_tiles(zone, folder, compact=False):
         part(k, "fronts").append(fronts[bi])
         if bi in worship:
             part(k, "worship").append([local, worship[bi]])
+        if bi in shops:  # only in the tiles that have one, so the others' files stay as they are
+            tiles[k].setdefault("shops", []).append([local, shops[bi]])
     for name in ("walls", "gates", "kerbs", "medians"):
         for w in zone.get(name, []):
             part(key((w[0] + w[2]) / 2, (w[1] + w[3]) / 2), name).append(w)
@@ -2191,6 +2233,10 @@ def main(src, dst, overrides_path=None):
         elif t.get("amenity") == "place_of_worship" and (t.get("religion") == "christian" or any(
                 k in name for k in ("church", "chapel", "cathedral"))):
             kind = "church"
+        elif cfg["places"] and t.get("amenity") == "bank":
+            kind = "bank"
+        elif cfg["places"] and t.get("amenity") in ("restaurant", "fast_food", "cafe"):
+            kind = "eatery"
         else:
             continue
         if e["type"] == "node":
@@ -2206,6 +2252,10 @@ def main(src, dst, overrides_path=None):
         else:
             continue
         landmark_points.append((kind, x, y))
+    areas = []
+    if cfg["places"]:
+        extra, areas = extra_places(cfg["places"], proj, landmark_points)
+        landmark_points += extra
     canopies, cleared = place_canopies(landmark_points, buildings, grid, CELL)
 
     # ---------------- Trees and rivers ---------------------------------------
@@ -2256,6 +2306,7 @@ def main(src, dst, overrides_path=None):
 
     worship, stalls = place_landmarks(
         landmark_points, buildings, fronts, walls, gates, trees, canopies, grid, CELL, in_building)
+    shops = place_shops(landmark_points, buildings, fronts, worship) if cfg["places"] else []
 
     # ---------------- Spots & notebook ------------------------------------
     named = []
@@ -2328,6 +2379,9 @@ def main(src, dst, overrides_path=None):
         zone["walls"] = walls
         zone["gates"] = gates
         zone["worship"] = worship
+        if cfg["places"]:
+            zone["shops"] = shops
+            zone["areas"] = areas
         zone["canopies"] = canopies
         zone["stalls"] = stalls
         kerbs, medians = place_kerbs(roads, out_nodes, big, paths, canopies, grid, CELL)
@@ -2361,6 +2415,7 @@ def main(src, dst, overrides_path=None):
           f"buildings={len(buildings)} (dropped {dropped} on roads, trimmed {trimmed}) trees={len(trees)} rivers={len(rivers)} spots={len(spots)} notebook={len(notebook)}"
           f" shops={sum(1 for f in fronts if f)} walls={len(walls)} gates={len(gates)} ({round(sum(math.hypot(w[2] - w[0], w[3] - w[1]) for w in walls))} m)"
           f" mosques={sum(1 for _, k in worship if k == 0)} churches={sum(1 for _, k in worship if k == 1)}"
+          f" banks={sum(1 for _, k in shops if k == 0)} eateries={sum(1 for _, k in shops if k == 1)} areas={len(areas)}"
           f" canopies={len(canopies)} (cleared {cleared}) stalls={len(stalls)}"
           + (f" junctions={len(junctions)} potholes={pothole_count}"
              f" terrain={zone['terrain']['cols']}x{zone['terrain']['rows']}"

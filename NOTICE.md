@@ -54,6 +54,17 @@ Buildings (CC BY 4.0), containing modified Copernicus Sentinel data; Microsoft (
 WorldCover 10 m 2021 v200, used to tint the ground. © ESA WorldCover project 2021 / Contains modified
 Copernicus Sentinel data (2021) processed by ESA WorldCover consortium. Licence: CC BY 4.0.
 
+## Places: GRID3 and Overture Maps
+
+`data/places/` and the city's zone files carry places OpenStreetMap lacks, kept in a file of their own: mosques,
+churches, filling stations and markets from GRID3 (eHealth Africa and Proxy Logics, 2020, https://grid3.gov.ng/, free
+to use with attribution); neighbourhood names from GRID3 (eHealth Africa, Proxy Logics and Oak Ridge National
+Laboratory, 2020, CC BY 4.0); and more places from the Overture Maps Foundation (CDLA-Permissive-2.0, Apache-2.0 and
+CC0 1.0 sources). They were filtered and matched to buildings, and carry no business names. See
+`data/places/README.md`.
+
+The game shows this credit on its credits screen.
+
 ## Heights: Copernicus DEM GLO-30
 
 `data/dem/` holds a crop of the Copernicus DEM GLO-30 for Ilorin, and the zone
