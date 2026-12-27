@@ -380,7 +380,7 @@ async function boot(): Promise<void> {
     return true;
   };
   const furnishedTrees = (): Tree[] => [...furnished.values()].flatMap((f) => f.trees);
-  const stalls = () => [...furnished.values()].flatMap((f) => f.stalls);
+  const stalls = () => [...furnished.values()].flatMap((f) => [...f.stalls, ...f.yard]);
   const poles = () => [...furnished.values()].flatMap((f) => f.poles);
   const signPosts = () => [...furnished.values()].flatMap((f) => f.posts);
   const start = startPose(zone, roads);

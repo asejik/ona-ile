@@ -67,6 +67,13 @@ CC0 1.0 sources). They were filtered and matched to buildings, and carry no busi
 
 The game shows this credit on its credits screen.
 
+## The General Post Office model
+
+`src/world/postoffice.ts` is our own work, modelled by hand with one photograph as a visual reference: "General Post
+office, Ilorin, Kwara State" by Onyeike Izuchi, 2022, Wikimedia Commons, CC BY-SA 4.0
+(https://commons.wikimedia.org/wiki/File:General_Post_office,_Ilorin,_Kwara_State.jpg). No part of the photograph is in
+the game or this repository. The model carries the building's name, and no logo or emblem of the postal service.
+
 ## Heights: Copernicus DEM GLO-30
 
 `data/dem/` holds a crop of the Copernicus DEM GLO-30 for Ilorin, and the zone

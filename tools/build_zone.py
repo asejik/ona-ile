@@ -1166,6 +1166,71 @@ def place_shops(points, buildings, fronts, worship):
     return [[bi, k] for bi, k in sorted(out.items())]
 
 
+# Hand-made models (REAL-1), by the name the overrides' `places` use. src/render/world.ts draws them.
+MODELS = {"post-office": 0}
+
+
+def place_models(places, proj, buildings, fronts, worship):
+    """Buildings drawn as a hand-made model: [[building index, [model, front wall]]]. The building is the one the
+    place stands in; its front is the longest wall turned towards the `faces` point, and loses its shop front."""
+    out = []
+    for p in places:
+        if "model" in p:
+            bi, front = _model_front(p, proj, buildings)
+            fronts[bi] &= ~(1 << front)
+            out.append([bi, [MODELS[p["model"]], front]])
+    if {bi for bi, _ in out} & {bi for bi, _ in worship}:
+        raise SystemExit("A building with a model is also a place of worship")
+    return out
+
+
+def _model_front(p, proj, buildings):
+    """The building a model's place stands in, and the wall that is its front."""
+    x, y = proj(p)
+    fx, fy = proj({"lat": p["faces"][0], "lon": p["faces"][1]})
+    for bi, b in enumerate(buildings):
+        xs, ys = b[1::2], b[2::2]
+        if not (min(xs) <= x <= max(xs) and min(ys) <= y <= max(ys)) or not _inside(x, y, xs, ys):
+            continue
+
+        def turned(i):
+            j = (i + 1) % len(xs)  # outward is to the right of i -> j
+            return (ys[j] - ys[i]) * (fx - x) - (xs[j] - xs[i]) * (fy - y)
+        return bi, max(range(len(xs)), key=turned)
+    raise SystemExit(f"No building at {p['name']} for its model")
+
+
+def clear_yards(places, proj, buildings):
+    """Takes out the buildings whose middle is in the open yard before a model's front. Returns how many."""
+    gone = 0
+    for p in places:
+        if "yard" not in p:
+            continue
+        bi, i = _model_front(p, proj, buildings)
+        b = buildings[bi]
+        n = len(b) // 2
+        ax, ay, bx, by = b[1 + 2 * i], b[2 + 2 * i], b[1 + 2 * ((i + 1) % n)], b[2 + 2 * ((i + 1) % n)]
+        size = math.hypot(bx - ax, by - ay)
+        ux, uy = (bx - ax) / size, (by - ay) / size
+
+        def before(o):
+            x, y = sum(o[1::2]) / (len(o) // 2) - ax, sum(o[2::2]) / (len(o) // 2) - ay
+            return 0 < x * ux + y * uy < size and 0 < x * uy - y * ux < p["yard"]
+        keep = [o for o in buildings if not before(o)]
+        gone += len(buildings) - len(keep)
+        buildings[:] = keep
+    return gone
+
+
+def _inside(x, y, xs, ys):
+    hit = False
+    for i in range(len(xs)):
+        j = i - 1
+        if (ys[i] > y) != (ys[j] > y) and x < (xs[j] - xs[i]) * (y - ys[i]) / (ys[j] - ys[i]) + xs[i]:
+            hit = not hit
+    return hit
+
+
 def place_landmarks(points, buildings, fronts, walls, gates, trees, canopies, grid, cell, in_building):
     """Mosques and churches (which building) and market stalls, around the canopies already placed.
 
@@ -1878,6 +1943,7 @@ def write_tiles(zone, folder, compact=False):
         return t[name]
 
     worship, shops = dict(zone.get("worship", [])), dict(zone.pop("shops", []))
+    models = dict(zone.pop("models", []))
     fronts = zone.get("fronts") or [0] * len(zone["buildings"])
     for bi, b in enumerate(zone["buildings"]):
         k = key(*centre(b))
@@ -1888,6 +1954,8 @@ def write_tiles(zone, folder, compact=False):
             part(k, "worship").append([local, worship[bi]])
         if bi in shops:  # only in the tiles that have one, so the others' files stay as they are
             tiles[k].setdefault("shops", []).append([local, shops[bi]])
+        if bi in models:
+            tiles[k].setdefault("models", []).append([local, models[bi]])
     for name in ("walls", "gates", "kerbs", "medians"):
         for w in zone.get(name, []):
             part(key((w[0] + w[2]) / 2, (w[1] + w[3]) / 2), name).append(w)
@@ -2219,6 +2287,8 @@ def main(src, dst, overrides_path=None):
             levels = guess_levels()
         add_building(pts, levels)
 
+    dropped += clear_yards(overrides.get("places", []), proj, buildings)
+
     # Landmarks from OSM points (ways by their middle).
     landmark_points = []
     for e in els:
@@ -2306,7 +2376,8 @@ def main(src, dst, overrides_path=None):
 
     worship, stalls = place_landmarks(
         landmark_points, buildings, fronts, walls, gates, trees, canopies, grid, CELL, in_building)
-    shops = place_shops(landmark_points, buildings, fronts, worship) if cfg["places"] else []
+    models = place_models(overrides.get("places", []), proj, buildings, fronts, worship)
+    shops = place_shops(landmark_points, buildings, fronts, worship + models) if cfg["places"] else []
 
     # ---------------- Spots & notebook ------------------------------------
     named = []
@@ -2387,6 +2458,7 @@ def main(src, dst, overrides_path=None):
         if cfg["places"]:
             zone["shops"] = shops
             zone["areas"] = areas
+        zone["models"] = models
         zone["canopies"] = canopies
         zone["stalls"] = stalls
         kerbs, medians = place_kerbs(roads, out_nodes, big, paths, canopies, grid, CELL)

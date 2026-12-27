@@ -22,6 +22,7 @@ import {
   prismParts,
   stallParts,
 } from '../world/landmarks';
+import { PO_RECESS, depthBehind, postOfficeParts } from '../world/postoffice';
 import { fitRect, pitchedRoof, roofKind } from '../world/roofs';
 import { TileBatch } from './batch';
 import { junctionCorners } from './corners';
@@ -809,6 +810,22 @@ const GOLD = col('#C9A64A');
 /** Churches: pale walls and a white cross. */
 const CHURCH_WALL = col('#EFE9DA');
 const CROSS = col('#F7F4EC');
+/** The General Post Office, from the photograph: stained cream concrete, dark letters, louvred glass. */
+const POST_OFFICE = {
+  frame: col('#DEC69F'),
+  wall: col('#CFB58C'),
+  glass: col('#50575C'),
+  bars: col('#A89C86'),
+  dark: col('#2A2724'),
+  letters: col('#33291F'),
+  roof: col('#8C8A84'),
+  eaves: col('#D8D0C0'),
+  aircon: col('#D9D6CF'),
+  pole: col('#8E8B85'),
+  flagGreen: col('#1E7A46'),
+  flagWhite: col('#F7F4EC'),
+  mast: col('#B9BDC1'),
+};
 /** Filling-station canopy bands: invented colours, no brand's. */
 const FASCIAS: [string, number][] = [
   ['#1F8A8A', 1],
@@ -1134,6 +1151,7 @@ export function buildBuildings(
   };
 
   const worship = new Map(zone.worship);
+  const models = new Map(zone.models);
   const words = new Map(zone.shops);
   zone.buildings.forEach((b, bi) => {
     const levels = b[0]!;
@@ -1146,7 +1164,24 @@ export function buildBuildings(
     const base = baseOf(p);
     const t = chunk(chunks, CH, p[0]!, p[1]!);
     const plan = roofKind(p, levels, seed >>> 7);
-    if (faith === 0) {
+    const model = models.get(bi);
+    if (model) {
+      // The General Post Office (REAL-1): its hand-made front, on a plain building set back behind it.
+      const n = p.length / 2;
+      const [i, j] = [model[1], (model[1] + 1) % n];
+      const [ax, ay, bx, by] = [p[2 * i]!, p[2 * i + 1]!, p[2 * j]!, p[2 * j + 1]!];
+      const m = postOfficeParts(ax, ay, bx, by, depthBehind(fitRect(p), ax, ay, bx, by));
+      const body = p.slice();
+      const len = Math.hypot(bx - ax, by - ay);
+      for (const k of [i, j]) {
+        body[2 * k]! -= ((by - ay) / len) * PO_RECESS;
+        body[2 * k + 1]! += ((bx - ax) / len) * PO_RECESS;
+      }
+      walls(t, body, base, base + m.back, POST_OFFICE.frame, true, 3);
+      pushTris(t, m.gables, base, POST_OFFICE.frame);
+      for (const k of Object.keys(POST_OFFICE) as (keyof typeof POST_OFFICE)[])
+        pushTris(t, m[k], base, POST_OFFICE[k]);
+    } else if (faith === 0) {
       // A mosque: flat roof behind a parapet, a dome on it and a minaret at a corner.
       walls(t, p, base, base + h + PARAPET, wall, true, levels + 0.3);
       cap(t, p, base + h, wall);
