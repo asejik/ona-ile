@@ -63,6 +63,7 @@ import {
   roadsByTile,
 } from './render/world';
 import { buildSignPosts } from './render/signs';
+import { buildUnderpassTile } from './render/underpass';
 
 /** Map C3c: the whole city. (It used to need `?city` in the address; old links still open the same game.) */
 const ZONE_URL = `${import.meta.env.BASE_URL}zones/ilorin.json`;
@@ -310,12 +311,14 @@ async function boot(): Promise<void> {
     const cover =
       zone.coverGrid && f.area.landCover ? { grid: zone.coverGrid, patch: f.area.landCover } : null;
     const heights = f.area.heights && terrain.carve(f.area.heights);
-    add(buildGroundTile(zone.terrainGrid, heights, cover, scene.groundTexture, c, r, s));
+    const holes = flyovers.under.holesIn(c * s - 20, r * s - 20, (c + 1) * s + 20, (r + 1) * s + 20);
+    add(buildGroundTile(zone.terrainGrid, heights, cover, scene.groundTexture, c, r, s, holes));
     yield;
     add(buildRiverTile(zone.rivers, terrain, c, r, s));
     add(buildBridgeTile(terrain.bridges, terrain, c, r, s));
     yield;
     add(buildFlyoverTile(flyovers, zone, terrain, c, r, s));
+    add(buildUnderpassTile(flyovers.under, terrain, c, r, s));
     yield;
     add(buildKerbTile(f.area, flyovers, terrain));
     yield;
@@ -901,6 +904,7 @@ async function boot(): Promise<void> {
       },
       teleport(x: number, y: number, h?: number) {
         Object.assign(player, { x, y, v: 0, ...(h === undefined ? {} : { h }) });
+        level.update(x, y);
       },
     },
   });

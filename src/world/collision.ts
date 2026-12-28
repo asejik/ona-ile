@@ -64,7 +64,7 @@ export class Obstacles {
         stalls: zone.stalls ?? [],
       }),
       ...extra,
-      ...roundaboutIslands(zone).map((r) => r.poly),
+      ...roundaboutIslands(zone).flatMap((r) => r.parts),
     ]);
   }
 

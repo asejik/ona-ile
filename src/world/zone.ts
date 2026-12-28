@@ -24,7 +24,7 @@ export interface ZoneRoad {
   ns?: 'a';
   /** 1 when the road is on a bridge (OSM bridge with layer 1 or more). */
   br?: 1;
-  /** R3b: a flyover's deck, metres above the ground at each of its points (build_zone.py). */
+  /** R3b: a flyover's deck, metres above the ground at each of its points; below 0 in an underpass (build_zone.py). */
   rise?: number[];
 }
 

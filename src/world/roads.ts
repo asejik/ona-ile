@@ -12,7 +12,7 @@ export interface Segment {
   hw: number;
   /** Index into Zone.roads. */
   road: number;
-  /** R3b: 1 when the segment is on a flyover's deck, up off the ground (0 on the ground and the ramps' feet). */
+  /** R3b: 1 when the segment has left the ground, on a flyover's deck or in an underpass (0 on the ramps' feet). */
   lift: 0 | 1;
 }
 
@@ -73,7 +73,8 @@ export class RoadNetwork {
         const [bx, by] = nodes[b]!;
         const len = Math.hypot(bx - ax, by - ay);
         if (len < 0.05) continue;
-        const lift = road.rise && Math.max(road.rise[i]!, road.rise[i + 1]!) >= FLY_LOW ? 1 : 0;
+        const lift =
+          road.rise && Math.max(Math.abs(road.rise[i]!), Math.abs(road.rise[i + 1]!)) >= FLY_LOW ? 1 : 0;
         this.adjacency[a]!.push({ to: b, len, ok: true, okBack: !oneWay, w: road.w, lift });
         this.adjacency[b]!.push({ to: a, len, ok: !oneWay, okBack: true, w: road.w, lift });
         this.nodeWidth[a] = Math.max(this.nodeWidth[a]!, road.w);

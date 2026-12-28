@@ -4,6 +4,7 @@
  * to zoom, buttons for both, Esc or the close button to leave. It redraws only when something changes.
  */
 import type { Island } from '../world/props';
+import { roadLevel } from '../world/underpass';
 import type { Vec2, Zone, ZoneArea } from '../world/zone';
 import {
   drawMark,
@@ -149,10 +150,10 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
 
     g.lineCap = 'round';
     g.lineJoin = 'round';
-    const strokeRoads = (above: boolean) => {
+    const strokeRoads = (level: -1 | 0 | 1) => {
       for (const pass of [0, 1]) {
         zone.roads.forEach((r, i) => {
-          if (!r.rise === above || (!close && r.w < MAIN_ROAD_W)) return;
+          if (roadLevel(r) !== level || (!close && r.w < MAIN_ROAD_W)) return;
           // Out of view, with room for the widest road's casing.
           const [x0, y0, x1, y1] = roadBoxes[i]!;
           if (x1 < vx0 - 20 || x0 > vx1 + 20 || y1 < vy0 - 20 || y0 > vy1 + 20) return;
@@ -168,18 +169,25 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
         });
       }
     };
-    strokeRoads(false);
+    // GERI-1: underpasses go below the roads that cross them.
+    strokeRoads(-1);
+    strokeRoads(0);
     g.fillStyle = '#6F8F3A';
     for (const r of islands) {
       g.beginPath();
       // Zoomed far out an island is a dot; close in it has its real shape (R2).
       if (r.island * k < 2 * dpr) g.arc(X(r.x), Y(r.y), 2 * dpr, 0, Math.PI * 2);
-      else for (let p = 0; p < r.poly.length; p += 2) g.lineTo(X(r.poly[p]!), Y(r.poly[p + 1]!));
-      g.closePath();
+      else
+        for (const part of r.parts) {
+          for (let p = 0; p < part.length; p += 2)
+            if (p) g.lineTo(X(part[p]!), Y(part[p + 1]!));
+            else g.moveTo(X(part[p]!), Y(part[p + 1]!));
+          g.closePath();
+        }
       g.fill();
     }
     // R3b: flyovers go over the roads and islands below them.
-    strokeRoads(true);
+    strokeRoads(1);
     // R5: the way by road from the keke, over the roads and under the markers.
     strokeRoute(
       g,

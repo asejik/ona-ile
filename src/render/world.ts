@@ -9,7 +9,7 @@ import type { RoadNetwork } from '../world/roads';
 import type { Terrain } from '../world/terrain';
 import { densify, lineDist, offsetLine, PARAPET as BRIDGE_PARAPET, type Bridge } from '../world/rivers';
 import { FLY_DECK, FLY_LOW, PILLAR_HALF, type Flyovers } from '../world/flyovers';
-import { KERB_H, KERB_W, MEDIAN_H, MEDIAN_W, onDeck, type KerbPiece } from '../world/kerbs';
+import { KERB_H, KERB_W, MEDIAN_H, MEDIAN_W, type KerbPiece } from '../world/kerbs';
 import { COVER_RANGE, coverTintBytes } from '../world/cover';
 import {
   CANOPY_FASCIA,
@@ -24,6 +24,8 @@ import {
 } from '../world/landmarks';
 import { PO_RECESS, depthBehind, postOfficeParts } from '../world/postoffice';
 import { fitRect, pitchedRoof, roofKind } from '../world/roofs';
+import { subtractAll } from '../world/polygons';
+import { isSunk } from '../world/underpass';
 import { TileBatch } from './batch';
 import { junctionCorners } from './corners';
 import { drape } from './drape';
@@ -159,7 +161,8 @@ export function groundTexture(rand: () => number): THREE.CanvasTexture {
 /**
  * Map C2a: the ground of tile (col, row): the height-grid cells it owns (those whose south-west corner lies
  * in it), each split along the diagonal Terrain.heightAt uses, tinted by the tile's land cover. Heights and
- * normals come from the tile's own patch, which holds one ring more, so tiles meet without a seam.
+ * normals come from the tile's own patch, which holds one ring more, so tiles meet without a seam. GERI-1:
+ * `holes` are the openings for an underpass's cutting; the triangles they reach into are cut to fit round them.
  */
 export function buildGroundTile(
   grid: ZoneGrid | null,
@@ -169,6 +172,7 @@ export function buildGroundTile(
   col: number,
   row: number,
   size: number,
+  holes: readonly (readonly Pt[])[] = [],
 ): THREE.Mesh | null {
   const material = new THREE.MeshLambertMaterial({ map: tex });
   if (!grid || !heights) {
@@ -225,6 +229,28 @@ export function buildGroundTile(
       uv.push(x / 34, y / 34);
     }
   }
+  /** The triangle, or what the holes leave of it: new corners lie on it, so the ground keeps its shape. */
+  const cutTriangle = (t: readonly [number, number, number]) => {
+    const [p, q, r] = t.map((k): Pt => [pos[3 * k]!, -pos[3 * k + 2]!]) as [Pt, Pt, Pt];
+    const whole = [p, q, r];
+    const pieces = subtractAll(whole, holes);
+    if (pieces.length === 1 && pieces[0] === whole) return void idx.push(...t);
+    const area = (q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1]);
+    for (const piece of pieces) {
+      const first = pos.length / 3;
+      for (const [x, y] of piece) {
+        const v = ((x - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (y - p[1])) / area;
+        const w = ((q[0] - p[0]) * (y - p[1]) - (x - p[0]) * (q[1] - p[1])) / area;
+        const mix = (list: number[], k: number) =>
+          list[3 * t[0] + k]! * (1 - v - w) + list[3 * t[1] + k]! * v + list[3 * t[2] + k]! * w;
+        const n = [mix(nor, 0), mix(nor, 1), mix(nor, 2)] as const;
+        pos.push(x, mix(pos, 1), -y);
+        nor.push(...n);
+        uv.push(x / 34, y / 34);
+      }
+      for (let k = 2; k < piece.length; k++) idx.push(first, first + k - 1, first + k);
+    }
+  };
   for (let j = 0; j < jb - ja; j++) {
     for (let i = 0; i < ib - ia; i++) {
       const a = j * w0 + i;
@@ -232,7 +258,12 @@ export function buildGroundTile(
       const c2 = a + w0;
       const d = c2 + 1;
       // Counter-clockwise seen from above (world y north is Three.js -z).
-      idx.push(a, b, d, a, d, c2);
+      for (const t of [
+        [a, b, d],
+        [a, d, c2],
+      ] as const)
+        if (holes.length) cutTriangle(t);
+        else idx.push(...t);
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -438,10 +469,20 @@ export function buildRoadTile(
   // A ground road stays on the ground where a ramp's foot overlaps it: climbing onto the foot at its edge, it
   // would stick out of the road beside it.
   const surface = (p: Pt) => (level ? terrain.heightAt(p[0], p[1], 1) : terrain.underFlyover(p[0], p[1]));
+  // GERI-1: a ground road stops at the edge of an underpass's cutting, unless it crosses on a bridge; the earth
+  // beside it stops there too.
+  const [bx, by] = [tileCol * size, tileRow * size];
+  const holes = terrain.underpasses?.holesIn(bx - 30, by - 30, bx + size + 30, by + size + 30) ?? [];
+  const bridged = new Set(terrain.underpasses?.crossings.map((c) => c.road));
+  let over = false;
   const shape = (k: RoadLayer, c: Paint, outline: readonly Pt[], y = height[k]) => {
-    const t = layers[k];
     // Counter-clockwise, so it faces up: a face seen from behind is lit from below, and black.
     const poly = turn(outline) < 0 ? [...outline].reverse() : outline;
+    if (level || !holes.length || (over && k !== 'sh')) return lay(k, c, poly, y);
+    for (const piece of subtractAll(poly, holes)) lay(k, c, piece, y);
+  };
+  const lay = (k: RoadLayer, c: Paint, poly: readonly Pt[], y: number) => {
+    const t = layers[k];
     drape(poly, terrain.grid, (piece) => {
       const top = piece.map((q) => y + surface(q));
       const paint = piece.map((q) => (typeof c === 'function' ? c(q) : c));
@@ -540,7 +581,7 @@ export function buildRoadTile(
     }
   };
   const near = toMajor(roads);
-  const lifted = (p: Pt) => terrain.heightAt(p[0], p[1], 1) - terrain.underFlyover(p[0], p[1]);
+  const lifted = (p: Pt) => Math.abs(terrain.heightAt(p[0], p[1], 1) - terrain.underFlyover(p[0], p[1]));
   const asphalt = (d: number): THREE.Color =>
     cMaj.clone().lerp(cMin, Math.min(1, Math.max(0, (d - BLEND_FROM) / (BLEND_TO - BLEND_FROM))));
   /** The next point along, where the road carries straight on as another road, so the two join without a notch. */
@@ -552,6 +593,7 @@ export function buildRoadTile(
   for (const ri of roadIds) {
     const r = zone.roads[ri]!;
     level = r.rise ? 1 : 0;
+    over = bridged.has(ri);
     const major = r.w >= MAJOR_W;
     // Pieces in this tile, with how far each point is from a main road; the rest only shape the corners.
     const pts: Pt[] = [zone.nodes[r.p[0]!]!];
@@ -652,7 +694,10 @@ export function buildRoadTile(
         return roads.nearest(p[0] + q[0] * off * s, p[1] + q[1] * off * s, on);
       };
       // Another road running just alongside: asphalt up to it, so no sliver of earth is left between them.
-      const seam = fine.map((_, i) => {
+      // Not from a road that has sunk (GERI-1): the cutting's edge is between them.
+      const sunk = isSunk(r);
+      const seam = fine.map((p, i) => {
+        if (sunk && lifted(p) >= 0.02) return false;
         const hit = at(i, hw + SEAM / 2);
         if (hit.dist >= SEAM / 2 - 0.05) return false;
         const g = roads.segments[hit.seg]!;
@@ -672,13 +717,16 @@ export function buildRoadTile(
     }
   }
   level = 0;
+  const crossed = new Set([...bridged].flatMap((ri) => zone.roads[ri]!.p));
   for (const i of nodeIds) {
     const [x, y] = zone.nodes[i]!;
     const w = roads.nodeWidth[i]!;
     if (w <= 0 || roads.adjacency[i]!.length === 2) continue;
     const major = w >= MAJOR_W;
+    over = crossed.has(i);
     disc('sh', x, y, w / 2 + 1.3, cSh);
     disc(major ? 'mj' : 'mn', x, y, w / 2, major ? cMaj : asphalt(near[i]!));
+    over = false;
     for (const outline of junctionCorners(roads, zone.nodes, i)) {
       const contour = outline.map(([u, v]) => new THREE.Vector2(u, v));
       for (const t of THREE.ShapeUtils.triangulateShape(contour, []))
@@ -707,7 +755,7 @@ function turn(poly: readonly Pt[]): number {
  * The top of a stretch of deck, just under the road on it. It bends where the ground grid does, as the road
  * does (see drape): laid as flat panels, the concrete would show through the asphalt on a slope.
  */
-function slabTop(
+export function slabTop(
   pos: number[],
   col: number[],
   paint: THREE.Color,
@@ -1891,7 +1939,8 @@ export function buildKerbTile(
     for (const k of list)
       for (const e of [spotOf(k[0], k[1]), spotOf(k[2], k[3])]) ends.set(e, [...(ends.get(e) ?? []), k]);
     for (const k of list) {
-      const level = onDeck(k, fly) ? 1 : 0;
+      // On a ramp's shared foot too, so the end of a piece that reaches past FLY_LOW follows the ramp.
+      const level = fly.offGround((k[0] + k[2]) / 2, (k[1] + k[3]) / 2) > 0 ? 1 : 0;
       const pts = followGround(
         [
           [k[0], k[1]],
@@ -1964,7 +2013,7 @@ export function buildKerbTile(
 }
 
 /** A material every tile uses: a tile's meshes are disposed without it. */
-function sharedMaterial<M extends THREE.Material>(m: M): M {
+export function sharedMaterial<M extends THREE.Material>(m: M): M {
   m.userData.shared = true;
   return m;
 }
@@ -1979,24 +2028,33 @@ export function buildIslands(islands: Island[], terrain: Terrain): THREE.Object3
   };
   const kerbMat = islandMats.kerb;
   const grassMat = islandMats.grass;
-  /** The outline as a prism from `base` up `height`, around the island's centre (R2: real shapes, ovals too). */
-  const prism = (poly: readonly number[], cx: number, cy: number, base: number, height: number) => {
-    const shape = new THREE.Shape();
-    for (let k = 0; k < poly.length; k += 2) {
-      const x = poly[k]! - cx;
-      const y = poly[k + 1]! - cy;
-      if (k === 0) shape.moveTo(x, y);
-      else shape.lineTo(x, y);
-    }
+  /** The outlines as prisms from `base` up `height`, around the island's centre (R2: real shapes, ovals too). */
+  const prism = (polys: number[][], cx: number, cy: number, base: number, height: number) => {
+    const shapes = polys.map((poly) => {
+      const shape = new THREE.Shape();
+      for (let k = 0; k < poly.length; k += 2) {
+        const x = poly[k]! - cx;
+        const y = poly[k + 1]! - cy;
+        if (k === 0) shape.moveTo(x, y);
+        else shape.lineTo(x, y);
+      }
+      return shape;
+    });
     // Shape (x, y) to the world's (x, up, -y); the depth goes up.
-    return new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false })
+    return new THREE.ExtrudeGeometry(shapes, { depth: height, bevelEnabled: false })
       .rotateX(-Math.PI / 2)
       .translate(0, base, 0);
   };
   return islands.flatMap((r) => {
     // Tilted to the ground's slope, and reaching down into it so no edge floats.
-    const kerbG = prism(offsetPolygon(r.poly, 0.35), r.x, r.y, -1.5, 1.8);
-    const grassG = prism(r.poly, r.x, r.y, -1.5, 1.92);
+    const kerbG = prism(
+      r.parts.map((p) => offsetPolygon(p, 0.35)),
+      r.x,
+      r.y,
+      -1.5,
+      1.8,
+    );
+    const grassG = prism(r.parts, r.x, r.y, -1.5, 1.92);
     const kerb = new THREE.Mesh(kerbG, kerbMat);
     const grass = new THREE.Mesh(grassG, grassMat);
     const [nx, ny, nz] = terrain.normal(r.x, r.y);
