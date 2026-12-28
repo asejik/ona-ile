@@ -12,6 +12,8 @@ export interface Stall {
   /** The way the table faces: towards the road. */
   h: number;
   shed: boolean;
+  /** GERI-1: sells cooked food: a pan of akara on the fire and a warmer of rice, under an umbrella. */
+  food?: boolean;
   /** From 0 to 1: the renderer picks the colours from it. */
   look: number;
   /** The table, as a solid polygon. */
@@ -29,7 +31,11 @@ export interface Stand {
 /** Roads from 8 m wide have traders; the wider main roads have more of them. */
 export const TRADE_ROAD_HW = 4;
 const MAIN_ROAD_HW = 5;
-const CHANCE = { main: 0.3, side: 0.22 };
+/** GERI-1: in a busy place the smaller roads have them too. */
+const BUSY_ROAD_HW = 3;
+const CHANCE = { main: 0.3, side: 0.22, busy: 0.6 };
+/** The share of the stalls in a busy place that sell cooked food. */
+const FOOD = 0.35;
 /** One possible place every STEP metres, first at START: OSM cuts most roads into short pieces. */
 const START = 4;
 const STEP = 13;
@@ -65,6 +71,8 @@ export function placeStalls(
   region: Region,
   junctions: readonly { x: number; y: number }[],
   kiosks: readonly { x: number; y: number }[],
+  /** GERI-1: more traders here, some of them with cooked food. */
+  busy: (x: number, y: number) => boolean = () => false,
 ): Stall[] {
   const found: { stall: Stall; rank: number }[] = [];
   const { x0, y0, x1, y1 } = region;
@@ -74,11 +82,12 @@ export function placeStalls(
     x >= x0 - by && x < x1 + by && y >= y0 - by && y < y1 + by;
   for (const si of roads.segmentsNear(x0 - 20, y0 - 20, x1 + 20, y1 + 20)) {
     const s = roads.segments[si]!;
-    if (s.hw < TRADE_ROAD_HW || s.lift) continue;
+    const hub = busy((s.ax + s.bx) / 2, (s.ay + s.by) / 2);
+    if (s.hw < (hub ? BUSY_ROAD_HW : TRADE_ROAD_HW) || s.lift) continue;
     const len = Math.hypot(s.bx - s.ax, s.by - s.ay);
     const ux = (s.bx - s.ax) / len;
     const uy = (s.by - s.ay) / len;
-    const chance = s.hw >= MAIN_ROAD_HW ? CHANCE.main : CHANCE.side;
+    const chance = hub ? CHANCE.busy : s.hw >= MAIN_ROAD_HW ? CHANCE.main : CHANCE.side;
     for (let d = START, k = 0; d < len - 3; d += STEP, k++) {
       for (const side of [1, -1]) {
         const salt = side === 1 ? 0x61 : 0x62;
@@ -102,12 +111,14 @@ export function placeStalls(
           [a, b],
           [-a, b],
         ].flatMap(([p, q]) => [x + ux * p! - uy * q!, y + uy * p! + ux * q!]);
+        const kind = hashRandom(si, k, salt + 2);
         found.push({
           stall: {
             x,
             y,
             h: Math.atan2(ny, nx),
-            shed: hashRandom(si, k, salt + 2) < 0.3,
+            shed: kind < 0.3,
+            ...(hub && kind > 1 - FOOD && { food: true }),
             look: hashRandom(si, k, salt + 4),
             poly,
           },

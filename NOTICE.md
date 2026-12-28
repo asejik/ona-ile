@@ -32,6 +32,9 @@ At the Airport Road / Asa Dam Road roundabout, OpenStreetMap marks the two
 bridges the roundabout crosses on; the build lowers the main road under them
 into a cutting (its depth and ramps are ours), joins the roundabout's pieces
 into one ring, and moves the slip roads beside it a few metres out.
+That roundabout is named Geri-Alimi, as in public news reports, which also say it
+has solar street lights, a railed lawn and a security post. Those, the shops and
+the traders there are drawn by us with invented looks; no picture was copied.
 The General Post Office is moved from the building OpenStreetMap names to the one
 beside the Post Office Roundabout, from local knowledge (`places` in the same files).
 It also adds kerbs that

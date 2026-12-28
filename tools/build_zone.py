@@ -1344,17 +1344,18 @@ def place_shops(points, buildings, fronts, worship):
 
 
 # Hand-made models (REAL-1), by the name the overrides' `places` use. src/render/world.ts draws them.
-MODELS = {"post-office": 0}
+MODELS = {"post-office": 0, "security-post": 1}
 
 
 def place_models(places, proj, buildings, fronts, worship):
     """Buildings drawn as a hand-made model: [[building index, [model, front wall]]]. The building is the one the
-    place stands in; its front is the longest wall turned towards the `faces` point, and loses its shop front."""
+    place stands in; its front is the longest wall turned towards the `faces` point. The front loses its shop front,
+    and a building that never was a shop loses them all."""
     out = []
     for p in places:
         if "model" in p:
             bi, front = _model_front(p, proj, buildings)
-            fronts[bi] &= ~(1 << front)
+            fronts[bi] = fronts[bi] & ~(1 << front) if p["model"] == "post-office" else 0
             out.append([bi, [MODELS[p["model"]], front]])
     if {bi for bi, _ in out} & {bi for bi, _ in worship}:
         raise SystemExit("A building with a model is also a place of worship")
@@ -2343,6 +2344,16 @@ def main(src, dst, overrides_path=None):
     if term:
         best = min(roundabouts, key=lambda r: math.hypot(r["x"] - term[0], r["y"] - term[1]))
         best["name"] = "Post Office Roundabout"
+    # The places people know by name (GERI-1): the roundabout nearest to each takes its name.
+    hubs = []
+    for h in overrides.get("hubs", []):
+        x, y = proj({"lat": h["at"][0], "lon": h["at"][1]})
+        rb = min(roundabouts, key=lambda q: math.hypot(q["x"] - x, q["y"] - y))
+        if math.hypot(rb["x"] - x, rb["y"] - y) > rb["r"]:
+            raise SystemExit(f"hubs: no roundabout at {h['name']}")
+        rb["name"] = h["name"] + " Roundabout"
+        stops = [[q["name"], *(round(v, 1) for v in proj({"lat": q["at"][0], "lon": q["at"][1]}))] for q in h["stops"]]
+        hubs.append({"name": h["name"], "x": rb["x"], "y": rb["y"], "r": h["r"], "stops": stops})
     for k, rb in enumerate(roundabouts):
         if str(k) in overrides.get("roundaboutNames", {}):
             rb["name"] = overrides["roundaboutNames"][str(k)]
@@ -2643,8 +2654,10 @@ def main(src, dst, overrides_path=None):
         zone["worship"] = worship
         if cfg["places"]:
             zone["shops"] = shops
-            zone["areas"] = areas
+            zone["areas"] = areas + [[h["name"], round(h["x"]), round(h["y"])] for h in hubs]
         zone["models"] = models
+        if hubs:
+            zone["hubs"] = hubs
         zone["canopies"] = canopies
         zone["stalls"] = stalls
         kerbs, medians = place_kerbs(roads, out_nodes, big, paths, canopies, grid, CELL)

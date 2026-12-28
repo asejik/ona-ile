@@ -6,7 +6,7 @@ import { createWardens } from '../../src/sim/wardens';
 import { Flyovers } from '../../src/world/flyovers';
 import { CHALLENGES } from '../../src/story/content';
 import { chooseDestination } from '../../src/sim/rides';
-import { STOP_GAP, STOP_REACH, bakePlaces, readPlaces } from '../../src/world/places';
+import { HUB_GAP, STOP_GAP, STOP_REACH, bakePlaces, readPlaces } from '../../src/world/places';
 import { roundaboutIslands, seededRandom } from '../../src/world/props';
 import { RoadNetwork } from '../../src/world/roads';
 import { WRONG_WAY, growingTree, routeFrom, routeTree, type RouteTree } from '../../src/world/routing';
@@ -181,7 +181,13 @@ describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
     for (const s of added) {
       expect(roads.nearest(s.kerbX, s.kerbY).dist, `${s.name}: kerb`).toBeGreaterThan(0);
       expect(roads.nearest(s.stopX, s.stopY).dist, `${s.name}: stop`).toBeLessThan(0);
-      const gaps = all.filter((o) => o !== s).map((o) => Math.hypot(o.stopX - s.stopX, o.stopY - s.stopY));
+      // The two stops at Geri-Alimi (GERI-1) are nearer to each other: one on each side of the underpass.
+      const pair = all.filter((o) => o !== s && s.hub && o.hub === s.hub);
+      for (const o of pair)
+        expect(Math.hypot(o.stopX - s.stopX, o.stopY - s.stopY), s.name).toBeGreaterThanOrEqual(HUB_GAP);
+      const gaps = all
+        .filter((o) => o !== s && !pair.includes(o))
+        .map((o) => Math.hypot(o.stopX - s.stopX, o.stopY - s.stopY));
       expect(Math.min(...gaps), s.name).toBeGreaterThanOrEqual(STOP_GAP);
       expect(Math.min(...gaps), s.name).toBeLessThanOrEqual(STOP_REACH);
       // There and back without a wrong-way stretch, which would cost more than its length.

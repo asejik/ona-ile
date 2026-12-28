@@ -163,6 +163,8 @@ export function chooseDestination(
   const options = spots
     .map((_, i) => i)
     .filter((i) => i !== from && !avoid.includes(i))
+    // GERI-1: not just across a roundabout, to the same place's other stop.
+    .filter((i) => !spots[from]!.hub || spots[i]!.hub !== spots[from]!.hub)
     .sort((a, b) => away(a) - away(b));
   // Map C3c: a stop further than this in a straight line can't be within 1100 m by road, so the city's far stops
   // are only tried, nearest first, when no closer one will do.

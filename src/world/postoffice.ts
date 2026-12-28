@@ -121,10 +121,43 @@ const LETTERS: Record<string, [number, number, number, number][]> = {
     [0, 1, 1, 1],
     [0, 0, 1, 0],
   ],
+  U: [
+    [0, 0, 0, 1],
+    [1, 0, 1, 1],
+    [0, 0, 1, 0],
+  ],
+  Y: [
+    [0, 1, 0.5, 0.5],
+    [1, 1, 0.5, 0.5],
+    [0.5, 0, 0.5, 0.5],
+  ],
 };
 
-/** A word's width in metres. */
-const wordWidth = (w: string) => w.length * LETTER_W + (w.length - 1) * LETTER_GAP;
+/** A word's width in metres, at `k` times the size of the Post Office's letters. */
+export const wordWidth = (w: string, k = 1) => (w.length * LETTER_W + (w.length - 1) * LETTER_GAP) * k;
+
+/** A word in strokes, its lower left corner at (s, z): each four corners, counter-clockwise from the front. */
+export function lettering(word: string, s: number, z: number, k = 1): [number, number][][] {
+  const out: [number, number][][] = [];
+  const h = (STROKE / 2) * k;
+  const [iw, ih] = [(LETTER_W - STROKE) * k, (LETTER_H - STROKE) * k];
+  for (const letter of word) {
+    for (const [x0, y0, x1, y1] of LETTERS[letter]!) {
+      const p: [number, number] = [s + h + x0 * iw, z + h + y0 * ih];
+      const q: [number, number] = [s + h + x1 * iw, z + h + y1 * ih];
+      const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const [dx, dz] = [((q[0] - p[0]) / l) * h, ((q[1] - p[1]) / l) * h];
+      out.push([
+        [p[0] - dx + dz, p[1] - dz - dx],
+        [q[0] + dx + dz, q[1] + dz - dx],
+        [q[0] + dx - dz, q[1] + dz + dx],
+        [p[0] - dx - dz, p[1] - dz + dx],
+      ]);
+    }
+    s += (LETTER_W + LETTER_GAP) * k;
+  }
+  return out;
+}
 
 /**
  * The model on a building's rectangle, its front the wall from (ax, ay) to (bx, by), left to right as seen from
@@ -229,27 +262,8 @@ export function postOfficeParts(
   const z0 = (UPPER + PO_FASCIA) / 2 - LETTER_H / 2;
   let s = margin;
   for (const word of PO_NAME) {
-    for (const letter of word) {
-      for (const [x0, y0, x1, y1] of LETTERS[letter]!) {
-        const [iw, ih] = [LETTER_W - STROKE, LETTER_H - STROKE];
-        const p: [number, number] = [s + STROKE / 2 + x0 * iw, z0 + STROKE / 2 + y0 * ih];
-        const q: [number, number] = [s + STROKE / 2 + x1 * iw, z0 + STROKE / 2 + y1 * ih];
-        const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
-        const h = STROKE / 2;
-        const [dx, dz] = [((q[0] - p[0]) / l) * h, ((q[1] - p[1]) / l) * h];
-        m.letters.push(
-          ...face(
-            0.1,
-            [p[0] - dx + dz, p[1] - dz - dx],
-            [q[0] + dx + dz, q[1] + dz - dx],
-            [q[0] + dx - dz, q[1] + dz + dx],
-            [p[0] - dx - dz, p[1] - dz + dx],
-          ),
-        );
-      }
-      s += LETTER_W + LETTER_GAP;
-    }
-    s += space - LETTER_GAP;
+    for (const stroke of lettering(word, s, z0)) m.letters.push(...face(0.1, ...stroke));
+    s += wordWidth(word) + space;
   }
 
   // The roof: one sheet falling to the back, reaching out over the front, with a pale edge.

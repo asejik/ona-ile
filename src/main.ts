@@ -318,7 +318,7 @@ async function boot(): Promise<void> {
     add(buildBridgeTile(terrain.bridges, terrain, c, r, s));
     yield;
     add(buildFlyoverTile(flyovers, zone, terrain, c, r, s));
-    add(buildUnderpassTile(flyovers.under, terrain, c, r, s));
+    add(buildUnderpassTile(flyovers.under, terrain, c, r, s, islands));
     yield;
     add(buildKerbTile(f.area, flyovers, terrain));
     yield;

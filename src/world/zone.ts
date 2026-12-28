@@ -137,8 +137,11 @@ export interface ZoneArea {
   worship: [number, 0 | 1][];
   /** Banks and eateries: [building index, 0 bank or 1 eatery]. Generic boards, never a real name. */
   shops: [number, 0 | 1][];
-  /** Hand-made models (REAL-1): [building index, [0 the General Post Office, its front wall as in `fronts`]]. */
-  models: [number, [0, number]][];
+  /**
+   * Hand-made models (REAL-1): [building index, [0 the General Post Office / 1 the Geri-Alimi security post, its
+   * front wall as in `fronts`]].
+   */
+  models: [number, [0 | 1, number]][];
   /** Compound walls along the streets: [x0, y0, x1, y1]. */
   walls: [number, number, number, number][];
   /** Metal gates in the compound walls: [x0, y0, x1, y1], along the wall they stand in. */
@@ -159,6 +162,15 @@ export interface ZoneArea {
   /** Map C2a: the tile's ground heights and land cover (tiles only). */
   heights?: TerrainPatch;
   landCover?: CoverPatch;
+}
+
+/** GERI-1: a place people know by name: more traders within `r` metres, and passenger stops near [name, x, y]. */
+export interface ZoneHub {
+  name: string;
+  x: number;
+  y: number;
+  r: number;
+  stops: [string, number, number][];
 }
 
 export const AREA_PARTS = [
@@ -229,7 +241,7 @@ export function mergeAreas(areas: Iterable<ZoneArea>): ZoneArea {
     out.fronts.push(...a.fronts);
     out.worship.push(...a.worship.map(([bi, k]): [number, 0 | 1] => [bi + base, k]));
     out.shops.push(...a.shops.map(([bi, k]): [number, 0 | 1] => [bi + base, k]));
-    out.models.push(...a.models.map(([bi, m]): [number, [0, number]] => [bi + base, m]));
+    out.models.push(...a.models.map(([bi, m]): [number, [0 | 1, number]] => [bi + base, m]));
     out.walls.push(...a.walls);
     out.gates.push(...a.gates);
     out.trees.push(...a.trees);
@@ -295,6 +307,8 @@ export interface Zone extends ZoneArea {
   tiles: ZoneTiles | null;
   /** Neighbourhood names for the big map: [name, x, y]. */
   areas: [string, number, number][];
+  /** GERI-1: places people know by name, at a roundabout. */
+  hubs: ZoneHub[];
   /** C3b: the story's places on the kerbs, found at build time (tools/bake_places.mjs); null when the game must. */
   places: ZonePlaces | null;
 }
@@ -330,6 +344,7 @@ export function parseZone(data: unknown): Zone {
     shops: Array.isArray(z.shops) ? z.shops : [],
     models: Array.isArray(z.models) ? z.models : [],
     areas: Array.isArray(z.areas) ? z.areas : [],
+    hubs: Array.isArray(z.hubs) ? z.hubs : [],
     canopies: Array.isArray(z.canopies) ? z.canopies : [],
     stalls: Array.isArray(z.stalls) ? z.stalls : [],
     tiles: z.tiles && typeof z.tiles.size === 'number' && Array.isArray(z.tiles.keys) ? z.tiles : null,

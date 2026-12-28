@@ -33,6 +33,7 @@ const terrain = new Terrain(city.terrainGrid, SIZE);
 terrain.setFlyovers(fly);
 tiles.forEach(([c, r], i) => terrain.addPatch(c, r, areas[i]!.heights!));
 const roads = new RoadNetwork(city);
+const islands = roundaboutIslands(city);
 const ground = new Obstacles({ roundabouts: [] }, fly.ground);
 const below = new Obstacles({ roundabouts: [] }, fly.deck);
 const ringRoad = city.roads.find(
@@ -231,7 +232,8 @@ describe('the Geri-Alimi underpass (GERI-1)', { timeout: 30_000 }, () => {
           expect(under.bridged(x, y), `${name} at ${x.toFixed(1)},${y.toFixed(1)}`).toBe(true);
         }
       drawn +=
-        (buildUnderpassTile(under, terrain, c, r, SIZE)?.geometry.getAttribute('position').count ?? 0) / 3;
+        (buildUnderpassTile(under, terrain, c, r, SIZE, islands)?.geometry.getAttribute('position').count ??
+          0) / 3;
     });
     // About 300 m of cutting, 17 to 24 m wide.
     expect(gone).toBeGreaterThan(5000);
@@ -243,7 +245,7 @@ describe('the Geri-Alimi underpass (GERI-1)', { timeout: 30_000 }, () => {
   it('faces every wall towards the road, so the sun can light it', () => {
     let seen = 0;
     for (const [c, r] of tiles) {
-      const g = buildUnderpassTile(under, terrain, c, r, SIZE)?.geometry;
+      const g = buildUnderpassTile(under, terrain, c, r, SIZE, islands)?.geometry;
       if (!g) continue;
       const [p, n] = [g.getAttribute('position'), g.getAttribute('normal')];
       for (let i = 0; i < p.count; i += 3) {
@@ -260,7 +262,6 @@ describe('the Geri-Alimi underpass (GERI-1)', { timeout: 30_000 }, () => {
   });
 
   it('splits the island round the cutting, with the signposts on what is left', () => {
-    const islands = roundaboutIslands(city);
     const isl = islands.find((i) => Math.hypot(i.x - MIDDLE[0], i.y - MIDDLE[1]) < 20)!;
     expect(isl.parts.length).toBeGreaterThan(1);
     for (const p of isl.parts)
