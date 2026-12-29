@@ -18,6 +18,14 @@
       "model": "post-office",
       "faces": [8.4876, 4.56452],
       "yard": 12
+    },
+    {
+      "_about": "The one building our footprint data has on the Geri-Alimi roundabout's island. News reports (2016 to 2023) say the underpass has a security post and a control room, so we take it to be that. How it looks is ours.",
+      "name": "Geri-Alimi security post",
+      "lat": 8.4628,
+      "lon": 4.52089,
+      "model": "security-post",
+      "faces": [8.46269, 4.52096]
     }
   ],
   "flyovers": [
@@ -92,6 +100,18 @@
     {
       "_about": "Geri-Alimi. OpenStreetMap has the roundabout on two short bridges with Airport Road and Abdul Aziz Attah Road passing below. Public news reports (2016 to 2022) call it a split diamond underpass with two bridges, a roundabout and retaining walls, opened in 2019. How deep it is and how long its ramps are is ours, made up to fit the game's vehicles.",
       "at": [8.4628, 4.5208]
+    }
+  ],
+  "hubs": [
+    {
+      "_about": "Places people know by name: the roundabout there takes the name, the big map shows it, each stop gets a passenger stop near it, and there are more traders within `r` metres. The name is spelt as in most news reports of the underpass; OpenStreetMap has it in the name of a mosque nearby.",
+      "name": "Geri-Alimi",
+      "at": [8.4628, 4.5208],
+      "r": 190,
+      "stops": [
+        { "name": "Geri-Alimi, Olohunsogo Road", "at": [8.46347, 4.52028] },
+        { "name": "Geri-Alimi, Asa Dam Road", "at": [8.46239, 4.52154] }
+      ]
     }
   ]
 }

@@ -200,7 +200,7 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
     const placed: Box[] = [];
     const marks = d.marks();
     const size = 18 * dpr;
-    for (const m of marks) {
+    for (const m of [...marks, d.player()]) {
       const sx = X(m.x);
       const sy = Y(m.y);
       placed.push({ x0: sx - size / 2, y0: sy - size / 2, x1: sx + size / 2, y1: sy + size / 2 });
@@ -223,26 +223,38 @@ export function createFullMap(root: HTMLElement, d: FullMapDeps): FullMap {
       if (drawRoadLabel(g, l.name, sx, sy, -l.a, px, placed)) shown.set(l.name, [...prev, { x: sx, y: sy }]);
     }
 
-    // Places and roundabouts, written beside their marker when there is room.
+    // Places and roundabouts, written beside their marker (or under or over it) where there is room on the screen.
     const placeLabel = (text: string, sx: number, sy: number) => {
       g.font = `800 ${12 * dpr}px Nunito, sans-serif`;
-      const w = g.measureText(text).width;
-      const box = {
-        x0: sx + size * 0.6,
-        y0: sy - 8 * dpr,
-        x1: sx + size * 0.6 + w + 4 * dpr,
-        y1: sy + 8 * dpr,
-      };
-      if (placed.some((b) => b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1)) return;
+      if (sx < 0 || sx > canvas.width || sy < 0 || sy > canvas.height) return;
+      const w = g.measureText(text).width + 4 * dpr;
+      const middle = Math.max(0, Math.min(canvas.width - w, sx - w / 2));
+      const box = (
+        [
+          [sx + size * 0.6, sy],
+          [sx - size * 0.6 - w, sy],
+          [middle, sy + size],
+          [middle, sy - size],
+        ] as const
+      )
+        .map(([x0, y]): Box => ({ x0, y0: y - 8 * dpr, x1: x0 + w, y1: y + 8 * dpr }))
+        .find(
+          (o) =>
+            o.x0 >= 0 &&
+            o.x1 <= canvas.width &&
+            !placed.some((b) => b.x0 < o.x1 && o.x0 < b.x1 && b.y0 < o.y1 && o.y0 < b.y1),
+        );
+      if (!box) return;
       placed.push(box);
+      const y = (box.y0 + box.y1) / 2;
       g.textAlign = 'left';
       g.textBaseline = 'middle';
       g.lineJoin = 'round';
       g.lineWidth = 3 * dpr;
       g.strokeStyle = token('--paper', '#FFF6E4');
-      g.strokeText(text, box.x0 + 2 * dpr, sy);
+      g.strokeText(text, box.x0 + 2 * dpr, y);
       g.fillStyle = token('--ink', '#1C1812');
-      g.fillText(text, box.x0 + 2 * dpr, sy);
+      g.fillText(text, box.x0 + 2 * dpr, y);
     };
     for (const rb of zone.roundabouts) {
       if (rb.name !== 'Roundabout' && scale > 0.8) placeLabel(rb.name, X(rb.x), Y(rb.y));

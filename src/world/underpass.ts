@@ -299,7 +299,7 @@ function at(list: readonly number[], k: number): number {
 }
 
 /** The stretches of a line where `keep` holds (given a point and its place along the line), to a few centimetres. */
-function stretches(line: readonly Pt[], keep: (p: Pt, k: number) => boolean): Pt[][] {
+export function stretches(line: readonly Pt[], keep: (p: Pt, k: number) => boolean): Pt[][] {
   const out: Pt[][] = [];
   const point = (k: number): Pt => {
     const [a, b, t] = [line[Math.floor(k)]!, line[Math.floor(k) + 1]!, k % 1];

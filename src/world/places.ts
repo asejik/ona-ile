@@ -27,6 +27,8 @@ const SIGN_CLEAR = 1.2;
 export const STOP_GAP = 400;
 /** ... and at most this far from the nearest one, so no trip has to be a very long one. */
 export const STOP_REACH = 2500;
+/** The stops at one place people know by name, one on each side, are at least this far apart. */
+export const HUB_GAP = 100;
 /** A junction's stop is on a main road point this close to its centre. */
 const AT_JUNCTION = 40;
 /** Junction stops keep this far from the workshop and the challenge boards. */
@@ -70,8 +72,9 @@ export function readPlaces(saved: ZonePlaces, roads: RoadNetwork): Places {
 
 /**
  * Map C3c: pickup stops across the city, at junctions where two named roads meet, the ones nearest the centre
- * first. The story's own places stay as they are; these keep clear of them. Only stops that legal roads both
- * reach and leave are kept, so every trip between two stops can be driven.
+ * first, after the ones the map names itself (Zone.hubs). The story's own places stay as they are; these keep
+ * clear of them. Only stops that legal roads both reach and leave are kept, so every trip between two stops can be
+ * driven.
  */
 export function junctionStops(
   zone: Zone,
@@ -95,8 +98,36 @@ export function junctionStops(
   /** Is there a route from the node that never goes the wrong way? (A wrong-way stretch costs more than its length.) */
   const legal = (tree: RouteTree, node: number) =>
     Number.isFinite(tree.dist[node]!) && tree.cost[node]! - tree.dist[node]! < 1;
+  /**
+   * A stop on the main road nearest (x, y), at least `gap` from the others, or null when none has room there or a
+   * legal way there and back. `reachable`: only within STOP_REACH of a stop there is already.
+   */
+  const place = (x: number, y: number, gap: number, reachable = true): Omit<Spot, 'name'> | null => {
+    const reach = (i: number) => Math.hypot(zone.nodes[i]![0] - x, zone.nodes[i]![1] - y);
+    const at = roads.mainNodes.filter((i) => reach(i) <= AT_JUNCTION).sort((a, b) => reach(a) - reach(b));
+    for (const node of at) {
+      if (!legal(toHome, node)) continue;
+      const placed = placeAtKerb(zone, roads, node, true);
+      if (!placed || blocked(placed.kerbX, placed.kerbY, PAX_CLEAR)) continue;
+      const others = [...story.spots, ...out];
+      if (near(others, placed, gap) || (reachable && !near(others, placed, STOP_REACH))) continue;
+      if (near(boards, placed, BOARD_CLEAR)) continue;
+      const back = growingTree(roads, node);
+      back.reach(home.node);
+      if (legal(back, home.node)) return { node, ...placed };
+    }
+    return null;
+  };
   const near = (list: Spot[], s: { stopX: number; stopY: number }, gap: number) =>
     list.some((o) => Math.hypot(o.stopX - s.stopX, o.stopY - s.stopY) < gap);
+  // GERI-1: the stops at the places people know by name come first, so the others keep their distance from them.
+  for (const hub of zone.hubs)
+    for (const [name, x, y] of hub.stops) {
+      const stop = place(x, y, HUB_GAP, false);
+      if (!stop) throw new Error(`No room for the stop "${name}"`);
+      names.add(name);
+      out.push({ name, hub: hub.name, ...stop });
+    }
   for (const j of nameJunctions(junctions)) {
     if (story.spots.some((s) => Math.hypot(s.stopX - j.x, s.stopY - j.y) < STOP_GAP - 2 * AT_JUNCTION))
       continue;
@@ -107,22 +138,10 @@ export function junctionStops(
     const short = `${side} Junction`;
     const name = names.has(short) ? `${main} by ${side}` : short;
     if (names.has(name)) continue;
-    const reach = (i: number) => Math.hypot(zone.nodes[i]![0] - j.x, zone.nodes[i]![1] - j.y);
-    const at = roads.mainNodes.filter((i) => reach(i) <= AT_JUNCTION).sort((a, b) => reach(a) - reach(b));
-    for (const node of at) {
-      if (!legal(toHome, node)) continue;
-      const placed = placeAtKerb(zone, roads, node, true);
-      if (!placed || blocked(placed.kerbX, placed.kerbY, PAX_CLEAR)) continue;
-      const others = [...story.spots, ...out];
-      if (near(others, placed, STOP_GAP) || !near(others, placed, STOP_REACH)) continue;
-      if (near(boards, placed, BOARD_CLEAR)) continue;
-      const back = growingTree(roads, node);
-      back.reach(home.node);
-      if (!legal(back, home.node)) continue;
-      names.add(name);
-      out.push({ name, node, ...placed });
-      break;
-    }
+    const stop = place(j.x, j.y, STOP_GAP);
+    if (!stop) continue;
+    names.add(name);
+    out.push({ name, ...stop });
   }
   return out;
 }

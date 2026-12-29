@@ -250,6 +250,28 @@ export const umbrellaStallParts = (): Part[] => [
   [new THREE.ConeGeometry(1.25, 0.42, 8), TINT, -0.3, 2.36, 0],
 ];
 
+/** GERI-1: cooked food under an umbrella (TINT): akara (TINT2) in a wide pan on the fire, and a warmer of rice. */
+export const foodStallParts = (): Part[] => [
+  [BOX(0.7, 0.06, 0.8), '#8A6239', 0, 0.74, 0.4],
+  [BOX(0.6, 0.71, 0.06), '#6E4C2B', 0, 0.355, 0.05],
+  [BOX(0.6, 0.71, 0.06), '#6E4C2B', 0, 0.355, 0.75],
+  [new THREE.CylinderGeometry(0.22, 0.22, 0.34, 8), '#B83220', 0.02, 0.94, 0.52],
+  [new THREE.CylinderGeometry(0.23, 0.23, 0.07, 8), '#E9E4D8', 0.02, 1.14, 0.52],
+  [new THREE.CylinderGeometry(0.15, 0.12, 0.07, 7), '#D9D4C7', 0.12, 0.8, 0.14],
+  [new THREE.CylinderGeometry(0.2, 0.26, 0.45, 7), '#4A4440', 0.05, 0.225, -0.42],
+  [new THREE.CylinderGeometry(0.4, 0.24, 0.16, 9), '#2E2B29', 0.05, 0.53, -0.42],
+  [new THREE.CylinderGeometry(0.36, 0.36, 0.02, 9), '#C98A2B', 0.05, 0.605, -0.42],
+  ...[
+    [0.15, -0.14],
+    [-0.15, 0.06],
+    [0.05, 0.18],
+    [-0.08, -0.17],
+    [0.2, 0.1],
+  ].map(([x, z]): Part => [new THREE.SphereGeometry(0.07, 5, 3), TINT2, 0.05 + x!, 0.63, -0.42 + z!]),
+  [new THREE.CylinderGeometry(0.03, 0.03, 2.3, 5), '#E9E4D8', -0.42, 1.15, 0],
+  [new THREE.ConeGeometry(1.25, 0.42, 8), TINT, -0.3, 2.36, 0],
+];
+
 /** A trader's table in a wooden shed: posts, a plank back painted in TINT and a sloping zinc roof. */
 export function shedStallParts(): Part[] {
   const post = (x: number, z: number, h: number): Part => [BOX(0.08, h, 0.08), '#5E4328', x, h / 2, z];

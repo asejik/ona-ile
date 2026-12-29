@@ -8,6 +8,8 @@ import type { Flyovers } from './flyovers';
 import {
   circlePolygon,
   hashRandom,
+  insidePolygon,
+  offsetPolygon,
   placeKiosks,
   realTrees,
   type Island,
@@ -64,6 +66,8 @@ const POLE_DECK_CLEAR = 4;
 /** GERI-1: clear of the edge of an underpass's cutting: a sign post, an electricity pole. */
 const POST_CUT_CLEAR = 1;
 const POLE_CUT_CLEAR = 1;
+/** ... and from a building on the roundabout over it. */
+const POST_BUILDING_CLEAR = 3;
 /** Kiosks and stalls, and sign posts, keep this far from a pole. */
 const STALL_POLE_CLEAR = 2.3;
 const POST_POLE_CLEAR = 1.4;
@@ -119,6 +123,8 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
     planned.some((p) => Math.abs(p.x - x) < r && Math.hypot(p.x - x, p.y - y) < r);
   // Nothing stands under a flyover, nor over an underpass's cutting.
   const noRoom = (x: number, y: number, m: number) => fly.over(x, y, m) || fly.under.near(x, y, m);
+  /** GERI-1: the approaches to a place people know by name have more shops and traders. */
+  const busy = (x: number, y: number) => zone.hubs.some((h) => Math.hypot(h.x - x, h.y - y) < h.r);
   const kiosksIn = (r: Region) =>
     placeKiosks(
       roads,
@@ -130,6 +136,7 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
       r,
       junctions,
       trunks,
+      busy,
     );
   const kiosks = kiosksIn(region);
   const m = 8;
@@ -145,10 +152,12 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
     region,
     junctions,
     kiosksIn(around).map((k) => middle(k.poly)),
+    busy,
   );
   // The umbrella traders in the yard before the General Post Office (REAL-1), clear of the ones by the road.
   const yard: Stall[] = [];
-  for (const [bi, [, i]] of area.models) {
+  for (const [bi, [model, i]] of area.models) {
+    if (model !== 0) continue;
     const p = area.buildings[bi]!.slice(1);
     const j = (i + 1) % (p.length / 2);
     yardTraders(p[2 * i]!, p[2 * i + 1]!, p[2 * j]!, p[2 * j + 1]!).forEach(([x, y, h], k) => {
@@ -165,7 +174,11 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
       solid.collide(x, y, 0.6).hit || nearTree(x, y, POST_TREE_CLEAR) || nearPole(x, y, POST_POLE_CLEAR),
     undefined,
     (x, y) => fly.over(x, y, POST_DECK_CLEAR),
-    (x, y) => fly.under.near(x, y, POST_CUT_CLEAR),
+    (x, y) =>
+      fly.under.near(x, y, POST_CUT_CLEAR) ||
+      // The roundabout's own building, with what stands beside it.
+      (fly.under.near(x, y, 15) &&
+        area.buildings.some((b) => insidePolygon(offsetPolygon(b.slice(1), POST_BUILDING_CLEAR), x, y))),
   );
   const trees = realTrees(area, (x, y) => solid.collide(x, y, 0.8).hit || noRoom(x, y, TREE_DECK_CLEAR));
   // A pole stands where there is room for it, so a wire knows from the data alone whether its other end does.

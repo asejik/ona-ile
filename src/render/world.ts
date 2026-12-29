@@ -23,6 +23,7 @@ import {
   stallParts,
 } from '../world/landmarks';
 import { PO_RECESS, depthBehind, postOfficeParts } from '../world/postoffice';
+import { securityPostParts } from '../world/securitypost';
 import { fitRect, pitchedRoof, roofKind } from '../world/roofs';
 import { subtractAll } from '../world/polygons';
 import { isSunk } from '../world/underpass';
@@ -874,6 +875,21 @@ const POST_OFFICE = {
   flagWhite: col('#F7F4EC'),
   mast: col('#B9BDC1'),
 };
+/** The security post at Geri-Alimi (GERI-1): invented colours, no service's. */
+const SECURITY_POST = {
+  wall: col('#EFE6D2'),
+  band: col('#2F6B5E'),
+  roof: col('#A29D94'),
+  glass: col('#50575C'),
+  frame: col('#F7F4EC'),
+  door: col('#2F6B5E'),
+  board: col('#22344F'),
+  letters: col('#F7F4EC'),
+  metal: col('#B9BDC1'),
+  transformer: col('#7E8A86'),
+  generator: col('#E0B92F'),
+  dark: col('#2A2724'),
+};
 /** Filling-station canopy bands: invented colours, no brand's. */
 const FASCIAS: [string, number][] = [
   ['#1F8A8A', 1],
@@ -1213,7 +1229,11 @@ export function buildBuildings(
     const t = chunk(chunks, CH, p[0]!, p[1]!);
     const plan = roofKind(p, levels, seed >>> 7);
     const model = models.get(bi);
-    if (model) {
+    if (model?.[0] === 1) {
+      const m = securityPostParts(p, model[1]);
+      for (const k of Object.keys(SECURITY_POST) as (keyof typeof SECURITY_POST)[])
+        pushTris(t, m[k], base, SECURITY_POST[k]);
+    } else if (model) {
       // The General Post Office (REAL-1): its hand-made front, on a plain building set back behind it.
       const n = p.length / 2;
       const [i, j] = [model[1], (model[1] + 1) % n];

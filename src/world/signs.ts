@@ -5,13 +5,15 @@
  * A post carries its plates on top, each turned along its road (so it reads from the crossing road), and
  * up to three fingerpost blades below, each pointing the way its road leaves.
  */
-import type { Island } from './props';
+import { insidePolygon, offsetPolygon, type Island } from './props';
 import type { RoadNetwork } from './roads';
 import type { Zone, ZoneJunction } from './zone';
 
 export const MAX_BLADES = 3;
 /** The post stands at least this far outside the road edge. */
 const KERB_CLEAR = 0.8;
+/** ... and on an island with a cutting through it, this far inside the island's edge, clear of its rails. */
+const POST_EDGE_CLEAR = 1.5;
 /** Boards on a post under a flyover, so its top stays below the deck (4.5 m clear; three boards reach 4.2 m). */
 const DECK_BOARDS = 3;
 
@@ -83,7 +85,8 @@ export function lowPosts(plates: SignPlate[], blades: SignBlade[]): Pick<SignPos
  * whether a spot is inside a building or by a tree; kiosks keep clear of junction corners (props.ts).
  * Roundabouts carry their posts on the island, either side of the warden in the middle. `underDeck` says whether
  * a flyover is overhead: corner posts keep out from under it, and posts on an island below one are short.
- * `inCutting` says whether the ground is open there for an underpass (GERI-1): no post stands in it.
+ * `inCutting` says whether the ground is open there for an underpass, or taken by a building on the island above it
+ * (GERI-1): no post stands there.
  */
 export function placeSignPosts(
   zone: Pick<Zone, 'roundabouts' | 'junctions'>,
@@ -108,16 +111,20 @@ export function placeSignPosts(
       // Up to two posts (DESIGN: at most three blades a post), on opposite sides of the island.
       const blades = pickBlades(j.exits);
       const more = pickBlades(j.exits.filter((e) => e.to && !blades.some((b) => b.to === e.to)));
-      let a = rad(widestGapAngles(j)[0]!);
-      const off = island.island * 0.6;
-      // An underpass runs through the island: on round it to where both posts have ground to stand on.
-      const open = (h: number) =>
-        [h, h + Math.PI].some((k) => inCutting(rb.x + Math.cos(k) * off, rb.y + Math.sin(k) * off));
-      for (let k = 0; k < 12 && open(a); k++) a += Math.PI / 12;
-      const at = (turn: number) => ({
-        x: rb.x + Math.cos(a + turn) * off,
-        y: rb.y + Math.sin(a + turn) * off,
-      });
+      const first = rad(widestGapAngles(j)[0]!);
+      const spot = (a: number, off: number) => ({ x: rb.x + Math.cos(a) * off, y: rb.y + Math.sin(a) * off });
+      // An underpass runs through the island: on round it, and further out, to where each post has ground to stand on.
+      const lawn = offsetPolygon(island.poly, -POST_EDGE_CLEAR);
+      const open = (h: number, r: number) =>
+        (more.length ? [h, h + Math.PI] : [h]).every((k) => {
+          const { x, y } = spot(k, r);
+          return !inCutting(x, y) && insidePolygon(lawn, x, y);
+        });
+      const tries = [0.6, 0.9, 1.2].flatMap((far) =>
+        Array.from({ length: 24 }, (_, k) => [first + (k * Math.PI) / 12, island.island * far] as const),
+      );
+      const [a, off] = (inCutting(rb.x, rb.y) && tries.find(([h, r]) => open(h, r))) || tries[0]!;
+      const at = (turn: number) => spot(a + turn, off);
       if (underDeck(at(0).x, at(0).y) || underDeck(at(Math.PI).x, at(Math.PI).y)) {
         const low = lowPosts(plates, [...blades, ...more]);
         low.forEach((p, k) => posts.push({ ...at((k * 2 * Math.PI) / low.length), ...p }));

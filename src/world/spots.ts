@@ -10,6 +10,8 @@ import type { Zone } from './zone';
 
 export interface Spot {
   name: string;
+  /** GERI-1: the place people know by name that this is one of the stops of; nobody rides between those. */
+  hub?: string;
   /** Road node this spot is attached to (used for routing). */
   node: number;
   /** Where the keke stops: in the lane nearest the kerb. */

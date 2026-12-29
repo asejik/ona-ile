@@ -128,6 +128,18 @@ export function offsetPolygon(poly: readonly number[], d: number): number[] {
   return out;
 }
 
+/** Is (x, y) inside the polygon? */
+export function insidePolygon(p: readonly number[], x: number, y: number): boolean {
+  let hit = false;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2)
+    if (
+      p[i + 1]! > y !== p[j + 1]! > y &&
+      x < ((p[j]! - p[i]!) * (y - p[i + 1]!)) / (p[j + 1]! - p[i + 1]!) + p[i]!
+    )
+      hit = !hit;
+  return hit;
+}
+
 /** The shortest distance from a point inside a polygon to its edge. */
 export function insideReach(poly: readonly number[], x: number, y: number): number {
   const n = poly.length / 2;
@@ -178,8 +190,15 @@ export interface Region {
 
 /** No kiosk within this of a junction: the corner belongs to its street name post (signs.ts walks out 16 m). */
 export const KIOSK_JUNCTION_CLEAR = 19;
-/** Kiosks stand along roads from 8 m wide (M5c; the prototype's 10 m left Tanke and Fate Road without any). */
-const KIOSK_ROAD_HW = 4;
+/**
+ * Kiosks stand along roads from 8 m wide (M5c; the prototype's 10 m left Tanke and Fate Road without any), and in a
+ * busy place (GERI-1) along the smaller roads too. Then metres to the first possible place and between them, and the
+ * share left empty.
+ */
+const KIOSKS = {
+  usual: { hw: 4, first: 10, every: 34, gaps: 0.45 },
+  busy: { hw: 3, first: 5, every: 9, gaps: 0.35 },
+};
 /** No kiosk with a tree trunk this close to its middle. */
 const KIOSK_TREE_CLEAR = 2;
 
@@ -195,6 +214,8 @@ export function placeKiosks(
   region: Region = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity },
   junctions: readonly { x: number; y: number }[] = [],
   trees: readonly (readonly [number, number, ...number[]])[] = [],
+  /** GERI-1: container shops stand closer together here. */
+  busy: (x: number, y: number) => boolean = () => false,
 ): Kiosk[] {
   const out: Kiosk[] = [];
   const reach = 12;
@@ -210,7 +231,8 @@ export function placeKiosks(
   const [rx0, ry0, rx1, ry1] = [region.x0 - reach, region.y0 - reach, region.x1 + reach, region.y1 + reach];
   for (const si of roads.segmentsNear(rx0, ry0, rx1, ry1)) {
     const s = roads.segments[si]!;
-    if (s.hw < KIOSK_ROAD_HW) continue;
+    const shops = busy((s.ax + s.bx) / 2, (s.ay + s.by) / 2) ? KIOSKS.busy : KIOSKS.usual;
+    if (s.hw < shops.hw) continue;
     if (
       Math.max(s.ax, s.bx) < rx0 ||
       Math.min(s.ax, s.bx) > rx1 ||
@@ -223,8 +245,8 @@ export function placeKiosks(
     const len = Math.hypot(ex, ey);
     const ux = ex / len;
     const uy = ey / len;
-    for (let d = 10, step = 0; d < len - 6; d += 34, step++) {
-      if (hashRandom(si, step, 0x51) < 0.45) continue;
+    for (let d = shops.first, step = 0; d < len - 6; d += shops.every, step++) {
+      if (hashRandom(si, step, 0x51) < shops.gaps) continue;
       const side = hashRandom(si, step, 0x52) < 0.5 ? 1 : -1;
       const off = s.hw + 2.6;
       const cx = s.ax + ux * d + uy * off * side;
