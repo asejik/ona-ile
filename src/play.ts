@@ -75,6 +75,7 @@ import type { ChallengePlace } from './world/challenges';
 import type { RoadNetwork } from './world/roads';
 import { growingTree, routeFrom, type Route, type RouteTree } from './world/routing';
 import { atSpot as atStop, type Spot } from './world/spots';
+import { nearestWorkshop } from './world/workshop';
 import type { Zone } from './world/zone';
 
 /** Photos can be taken within this distance of a notebook place. */
@@ -126,8 +127,8 @@ export interface RideDeps {
   rand: () => number;
   /** Called when a payout or flash should play (e.g. the photo flash). */
   flash: () => void;
-  /** Oga Lati's workshop stop (DMG-4), or null if the zone has no room for one. */
-  workshop: Spot | null;
+  /** Oga Lati's workshop stops (DMG-4). The nearest one tows the keke in. */
+  workshops: Spot[];
   /** Timed challenges (TIME-1): their boards and finishes. */
   challenges: ChallengePlace[];
   /** R3b: 1 while the keke is up on a flyover's deck. */
@@ -389,10 +390,10 @@ export function createRideLoop(d: RideDeps): RideLoop {
       rows: [{ label: 'Tow fee', value: naira(fee) }],
       buttons: [
         {
-          label: d.workshop ? "Tow it to Oga Lati's" : 'Call Oga Lati',
+          label: d.workshops.length ? "Tow it to Oga Lati's" : 'Call Oga Lati',
           onClick: () => {
             state.money -= fee;
-            const w = d.workshop;
+            const w = nearestWorkshop(d.workshops, player.x, player.y);
             if (w) Object.assign(player, { x: w.stopX, y: w.stopY, h: w.heading, v: 0 });
             openRepair();
           },
@@ -583,7 +584,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
         return;
       }
       const speed = Math.abs(player.v);
-      const w = d.workshop;
+      const w = nearestWorkshop(d.workshops, player.x, player.y);
       if (w) {
         if (workshopBlocked && Math.hypot(player.x - w.stopX, player.y - w.stopY) > 11)
           workshopBlocked = false;

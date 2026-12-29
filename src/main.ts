@@ -47,7 +47,7 @@ import { Channels, findBridges, riverObstacles } from './world/rivers';
 import { RoadNetwork } from './world/roads';
 import { TileStreamer, tileKey, tilesNear } from './world/tiles';
 import { Terrain } from './world/terrain';
-import { WORKSHOP_NAME } from './world/workshop';
+import { WORKSHOP_NAME, nearestWorkshop } from './world/workshop';
 import { findPlaces, readPlaces, STORY_REACH } from './world/places';
 import { startPose } from './world/start';
 import { loadZone, parseArea, tileUrl } from './world/zone';
@@ -87,6 +87,8 @@ interface DebugHandle {
   cars?: [number, number][];
   /** Street name plates and signposts of the tiles furnished now (NAV-2, NAV-3), for tests. */
   signs?: { x: number; y: number; plates: string[]; blades: string[] }[];
+  /** How far above the ground each ring, board and beam is drawn. */
+  marks?: { x: number; y: number; up: number }[];
   /** Map C2a: junctions of the furnished tiles (plates and signpost data), for tests. */
   junctions?: { x: number; y: number; rb?: number; plates: string[]; exits: { h: number; to?: string }[] }[];
   /** Map C1: tiles with data, furnished, and waiting for their meshes. */
@@ -107,8 +109,8 @@ interface DebugHandle {
     readonly pages: boolean[];
     /** Keke damage, 0–100 (DMG-1). */
     readonly damage: number;
-    /** Oga Lati's workshop stop, for tests. */
-    readonly workshop: { stopX: number; stopY: number } | null;
+    /** Oga Lati's workshop stops, for tests. */
+    readonly workshops: { stopX: number; stopY: number }[];
     /** Timed challenges (TIME-1): where each starts and finishes, for tests. */
     readonly challenges: { id: string; startX: number; startY: number; finishX: number; finishY: number }[];
     /** The challenge being driven, or null. */
@@ -404,7 +406,7 @@ async function boot(): Promise<void> {
   const peopleRand = seededRandom(WORLD_SEED + 1);
   const peopleRing = new TrafficRing(zone.nodes, roads, PEOPLE_NEAR, PEOPLE_FAR);
   const people = createPeople(pavement, peopleRing, start, quality.people, peopleRand);
-  const { spots, workshop, challenges } = zone.places
+  const { spots, workshops, challenges } = zone.places
     ? readPlaces(zone.places, roads)
     : findPlaces(zone, roads, CHALLENGES, (x, y, r) => collide(x, y, r).hit);
   // REAL-2: those who stay by one place: the tiles' sellers, people waiting at the stops, and hawkers at the wardens.
@@ -418,7 +420,7 @@ async function boot(): Promise<void> {
   // REAL-5: kept clear of every stop, so nobody waits (or finishes a challenge) beside a hole.
   const stops = [
     ...spots.map((s) => ({ x: s.stopX, y: s.stopY })),
-    ...(workshop ? [{ x: workshop.stopX, y: workshop.stopY }] : []),
+    ...workshops.map((w) => ({ x: w.stopX, y: w.stopY })),
     ...challenges.flatMap((c) => [
       { x: c.start.stopX, y: c.start.stopY },
       { x: c.finish.stopX, y: c.finish.stopY },
@@ -476,13 +478,14 @@ async function boot(): Promise<void> {
     if (!ride.run)
       for (const c of challenges)
         marks.push({ kind: 'challenge', x: c.start.kerbX, y: c.start.kerbY, label: `${c.from} to ${c.to}` });
-    if (workshop)
+    const nearest = nearestWorkshop(workshops, player.x, player.y);
+    for (const w of workshops)
       marks.push({
         kind: 'repair',
-        x: workshop.kerbX,
-        y: workshop.kerbY,
+        x: w.kerbX,
+        y: w.kerbY,
         label: WORKSHOP_NAME,
-        rim: ride.state.damage > 50,
+        rim: w === nearest && ride.state.damage > 50,
       });
     return marks;
   };
@@ -515,7 +518,7 @@ async function boot(): Promise<void> {
   window.addEventListener('resize', () => scene.resize());
   const markers = createMarkers(scene.three, scene.keke, terrain);
   const flashEl = $('flash');
-  markers.setWorkshop(workshop);
+  markers.setWorkshops(workshops);
   markers.setChallenges(challenges.map((c) => c.start));
 
   const ride = createRideLoop({
@@ -528,7 +531,7 @@ async function boot(): Promise<void> {
     sound,
     wardens,
     rand,
-    workshop,
+    workshops,
     challenges,
     level: () => level.level,
     flash: () => {
@@ -832,6 +835,11 @@ async function boot(): Promise<void> {
     configurable: true,
     get: () => [...furnished.values()].flatMap((f) => f.area.junctions),
   });
+  // How far above the ground each ring, board and beam is drawn, for tests.
+  Object.defineProperty(window.__ona, 'marks', {
+    configurable: true,
+    get: () => markers.heights().map(({ x, y, h }) => ({ x, y, up: h - terrain.heightAt(x, y) })),
+  });
   // The posts of the tiles furnished now (Object.assign would copy a getter's value once).
   Object.defineProperty(window.__ona, 'signs', {
     configurable: true,
@@ -863,7 +871,7 @@ async function boot(): Promise<void> {
       get damage() {
         return ride.state.damage;
       },
-      workshop: workshop && { stopX: workshop.stopX, stopY: workshop.stopY },
+      workshops: workshops.map((w) => ({ stopX: w.stopX, stopY: w.stopY })),
       challenges: challenges.map((c) => ({
         id: c.id,
         startX: c.start.stopX,

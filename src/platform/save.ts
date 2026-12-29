@@ -156,10 +156,11 @@ export function decodeSaveCode(code: string, pageCount: number): GameState | nul
   const best: Record<string, number> = {};
   if (count === 8) {
     const times = fields[7]!.split('.');
-    if (times.length !== CHALLENGES.length || !times.every((t) => /^[0-9a-z]{1,4}$/.test(t))) return null;
-    CHALLENGES.forEach((c, i) => {
-      const tenths = parseInt(times[i]!, 36);
-      if (tenths > 0) best[c.id] = tenths / 10;
+    // New challenges go on the end of the list, so a code from before one was added is short.
+    if (times.length > CHALLENGES.length || !times.every((t) => /^[0-9a-z]{1,4}$/.test(t))) return null;
+    times.forEach((t, i) => {
+      const tenths = parseInt(t, 36);
+      if (tenths > 0) best[CHALLENGES[i]!.id] = tenths / 10;
     });
   }
   const bit = (n: number, i: number) => Math.floor(n / 2 ** i) % 2 === 1;

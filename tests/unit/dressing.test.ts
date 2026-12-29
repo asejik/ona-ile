@@ -13,8 +13,10 @@ import { planPoles } from '../../src/world/poles';
 import { roundaboutIslands, seededRandom } from '../../src/world/props';
 import { RoadNetwork } from '../../src/world/roads';
 import { securityPostParts } from '../../src/world/securitypost';
+import { routeTree } from '../../src/world/routing';
 import { signText } from '../../src/world/signs';
 import { Terrain } from '../../src/world/terrain';
+import { nearestWorkshop } from '../../src/world/workshop';
 import { parseArea, parseZone } from '../../src/world/zone';
 
 // GERI-1, step 2: Geri-Alimi's name, lights, lawn, security post, traders and stops, in the city's own files.
@@ -110,6 +112,73 @@ describe('the stops at Geri-Alimi', () => {
         expect(stops.map((o) => o.i)).not.toContain(to.spot);
         expect(to.d).toBeGreaterThan(250);
       }
+  });
+});
+
+describe('finding the way out of Geri-Alimi (GERI-1 step 3)', () => {
+  const ROADS = ['Airport Road', 'Abdul Aziz Attah Road', 'Olohunsogo Road', 'Asa Dam Road'];
+  const spots = city.places!.spots;
+  const from = spots.filter((s) => s.hub === hub.name);
+
+  it('has a stop on each main road, a short legal ride out from the roundabout', () => {
+    expect(hub.roadStops.map(([n]) => n)).toEqual(ROADS);
+    for (const name of ROADS) {
+      const s = spots.find((q) => q.name === name)!;
+      const road = roads.segments[roads.nearest(s.stopX, s.stopY, 0).seg]!;
+      expect(city.roads[road.road]!.n).toBe(name);
+      expect(under.near(s.stopX, s.stopY, 5), name).toBe(false);
+      const tree = routeTree(roads, s.node);
+      const rides = from.map((f) => tree.dist[f.node]!);
+      // No wrong-way stretch, which would cost more than its length.
+      for (const f of from) expect(tree.cost[f.node]!, name).toBeCloseTo(tree.dist[f.node]!, 3);
+      expect(Math.min(...rides), name).toBeGreaterThan(400);
+      expect(Math.max(...rides), name).toBeLessThan(800);
+    }
+  });
+
+  it('has a sign for each road, pointing the way the legal route leaves', () => {
+    const posts = dressed.flatMap((f) => f.posts).filter((p) => onLawn(p.x, p.y));
+    const blades = posts.flatMap((p) => p.blades);
+    expect(blades.map((b) => b.to).sort()).toEqual([...ROADS].sort());
+    for (const b of blades) {
+      const to = spots.find((q) => q.name === b.to)!;
+      const tree = routeTree(roads, to.node);
+      for (const f of from) {
+        // Along the route: where it leaves the place for the last time, seen from the middle of the roundabout.
+        let at = f.node;
+        let was = 0;
+        let out: readonly number[] | null = null;
+        for (let k = 0; k < 400 && at !== to.node; k++) {
+          const next = roads.adjacency[at]!.filter((e) => e.ok).reduce((x, y) =>
+            tree.cost[y.to]! + y.len < tree.cost[x.to]! + x.len ? y : x,
+          );
+          at = next.to;
+          const p = city.nodes[at]!;
+          const d = Math.hypot(p[0] - hub.x, p[1] - hub.y);
+          if (was < 46 && d >= 46) out = p;
+          was = d;
+        }
+        expect(out, `${f.name} to ${b.to}`).not.toBeNull();
+        const h = Math.atan2(out![1]! - hub.y, out![0]! - hub.x);
+        const off = Math.abs(((h - b.h + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+        expect(off, `${f.name} to ${b.to}`).toBeLessThan(0.45);
+      }
+    }
+  });
+
+  it("has Oga Lati's second workshop, on the ground beside a road, and a tow goes to the nearer one", () => {
+    const [first, here] = city.places!.workshops;
+    expect(near({ x: here!.stopX, y: here!.stopY }, 400)).toBe(true);
+    expect(under.near(here!.stopX, here!.stopY, 5)).toBe(false);
+    expect(roads.nearest(here!.stopX, here!.stopY).dist).toBeLessThan(0);
+    expect(roads.nearest(here!.kerbX, here!.kerbY).dist).toBeGreaterThan(0);
+    expect(solid.collide(here!.kerbX, here!.kerbY, 1).hit).toBe(false);
+    for (const s of spots)
+      expect(Math.hypot(s.stopX - here!.stopX, s.stopY - here!.stopY)).toBeGreaterThan(40);
+    const both = city.places!.workshops;
+    expect(nearestWorkshop(both, hub.x, hub.y)).toBe(here);
+    expect(nearestWorkshop(both, spots[0]!.stopX, spots[0]!.stopY)).toBe(first);
+    expect(nearestWorkshop([], 0, 0)).toBeNull();
   });
 });
 

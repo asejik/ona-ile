@@ -160,7 +160,8 @@ export const BREAKDOWN = {
   ],
 };
 
-/** Timed challenges in the Prologue (TIME-1). `from` and `to` are spot names in the zone. */
+/** Timed challenges in the Prologue (TIME-1). `from` and `to` are spot names in the zone. Save codes keep the
+ * times in this order: add new ones at the end, and never remove or move one. */
 export const CHALLENGES = [
   { id: 'po-sadiku', from: 'Post Office Terminus', to: 'Sadiku Hospital' },
   { id: 'unity-court', from: 'Unity Road Bus Park', to: 'High Court' },
