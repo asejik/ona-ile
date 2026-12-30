@@ -16,7 +16,7 @@ import { buildSpots, placeAtKerb, type Spot } from './spots';
 import { startPose } from './start';
 import { Terrain } from './terrain';
 import { TileStreamer } from './tiles';
-import { placeWorkshop } from './workshop';
+import { placeHubWorkshop, placeWorkshop } from './workshop';
 import type { Zone, ZoneArea, ZoneJunction } from './zone';
 
 /** Map C1: tiles within this of a story place are furnished, so the workshop and boards find clear kerbs. */
@@ -38,7 +38,8 @@ const PAX_CLEAR = 0.5;
 
 export interface Places {
   spots: Spot[];
-  workshop: Spot | null;
+  /** Oga Lati's workshops: the one near the Post Office first. */
+  workshops: Spot[];
   challenges: ChallengePlace[];
 }
 
@@ -57,9 +58,10 @@ export function findPlaces(
   const clear = (x: number, y: number) => blocked(x, y, SIGN_CLEAR);
   const spots = buildSpots(zone, roads);
   const workshop = placeWorkshop(zone, roads, spots, clear);
+  const workshops = workshop ? [workshop] : [];
   // TIME-1: challenge boards on kerbs clear of the pickup stops and the workshop.
-  const avoid = [...spots, ...(workshop ? [workshop] : [])];
-  return { spots, workshop, challenges: placeChallenges(zone, roads, defs, avoid, clear) };
+  const avoid = [...spots, ...workshops];
+  return { spots, workshops, challenges: placeChallenges(zone, roads, defs, avoid, clear) };
 }
 
 /** The places a zone file carries, ready for the game. */
@@ -80,7 +82,7 @@ export function junctionStops(
   zone: Zone,
   roads: RoadNetwork,
   junctions: ZoneJunction[],
-  story: Pick<Places, 'spots' | 'workshop'> & { challenges: Pick<ChallengePlace, 'start' | 'finish'>[] },
+  story: Pick<Places, 'spots' | 'workshops'> & { challenges: Pick<ChallengePlace, 'start' | 'finish'>[] },
   blocked: (x: number, y: number, r: number) => boolean,
 ): Spot[] {
   const out: Spot[] = [];
@@ -88,10 +90,7 @@ export function junctionStops(
   /** How wide each named road gets: a junction is called after the smaller of its two main roads. */
   const widths = new Map<string, number>();
   for (const r of zone.roads) if (r.n) widths.set(r.n, Math.max(widths.get(r.n) ?? 0, r.w));
-  const boards = [
-    ...(story.workshop ? [story.workshop] : []),
-    ...story.challenges.flatMap((c) => [c.start, c.finish]),
-  ];
+  const boards = [...story.workshops, ...story.challenges.flatMap((c) => [c.start, c.finish])];
   const home = story.spots[0];
   if (!home) return out;
   const toHome = routeTree(roads, home.node);
@@ -127,6 +126,13 @@ export function junctionStops(
       if (!stop) throw new Error(`No room for the stop "${name}"`);
       names.add(name);
       out.push({ name, hub: hub.name, ...stop });
+    }
+  for (const hub of zone.hubs)
+    for (const [name, x, y] of hub.roadStops) {
+      const stop = place(x, y, STOP_GAP);
+      if (!stop) throw new Error(`No room for the stop "${name}"`);
+      names.add(name);
+      out.push({ name, ...stop });
     }
   for (const j of nameJunctions(junctions)) {
     if (story.spots.some((s) => Math.hypot(s.stopX - j.x, s.stopY - j.y) < STOP_GAP - 2 * AT_JUNCTION))
@@ -205,10 +211,17 @@ export async function bakePlaces(
   const { challenges, ...rest } = findPlaces(zone, roads, defs, blocked);
   // Map C3c: then the stops across the city, with the tiles around their junctions furnished too.
   const junctions = tiles.keys.flatMap(([c, r]) => read(c, r).junctions);
-  await streamer.ensure(nameJunctions(junctions), AT_JUNCTION * 2);
+  const hubPoints = zone.hubs.flatMap((h) => [
+    ...h.roadStops.map(([, x, y]) => ({ x, y })),
+    { x: h.workshop[0], y: h.workshop[1] },
+  ]);
+  await streamer.ensure([...nameJunctions(junctions), ...hubPoints], AT_JUNCTION * 2);
+  const spots = [...rest.spots, ...junctionStops(zone, roads, junctions, { ...rest, challenges }, blocked)];
+  const taken = [...spots, ...challenges.flatMap((c) => [c.start, c.finish])];
+  const clear = (x: number, y: number) => blocked(x, y, SIGN_CLEAR);
   return {
-    ...rest,
-    spots: [...rest.spots, ...junctionStops(zone, roads, junctions, { ...rest, challenges }, blocked)],
+    spots,
+    workshops: [...rest.workshops, ...zone.hubs.map((h) => placeHubWorkshop(zone, roads, h, taken, clear))],
     challenges: challenges.map((c) => ({
       id: c.id,
       from: c.from,

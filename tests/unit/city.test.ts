@@ -161,10 +161,10 @@ describe('the city zone (Map C2b)', { timeout: 60_000 }, () => {
     const read = (c: number, r: number) => parseArea(JSON.parse(tileText.get(`t${c}_${r}.json`)!));
     // After a change to the places' rules or data: npm run zone:ilorin.
     expect(city.places).toEqual(await bakePlaces(city, CHALLENGES, KEKE.radius, read));
-    const { spots: stops, workshop, challenges } = readPlaces(city.places!, roads);
+    const { spots: stops, workshops, challenges } = readPlaces(city.places!, roads);
     // The story's stops come first, as the game finds them; then the junctions' (Map C3c, below).
     expect(stops.slice(0, spots.length)).toEqual(spots);
-    expect(workshop).not.toBeNull();
+    expect(workshops).toHaveLength(2);
     expect(challenges.map((c) => c.id)).toEqual(CHALLENGES.map((c) => c.id));
     for (const c of challenges) {
       c.tree.reach(c.start.node);

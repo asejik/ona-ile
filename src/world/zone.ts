@@ -170,7 +170,12 @@ export interface ZoneHub {
   x: number;
   y: number;
   r: number;
+  /** Pickup stops at the place itself, one on each side: [name, x, y]. */
   stops: [string, number, number][];
+  /** A stop some way out on each main road, named after it. */
+  roadStops: [string, number, number][];
+  /** Oga Lati's workshop here is near this point. */
+  workshop: [number, number];
 }
 
 export const AREA_PARTS = [

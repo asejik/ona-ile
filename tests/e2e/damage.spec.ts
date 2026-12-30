@@ -44,7 +44,7 @@ test('a crash dents the keke, a breakdown is towed, and Oga Lati repairs it (DMG
   await expect(card).toContainText('₦1,500');
   const where = await page.evaluate(() => {
     const p = window.__ona.player!;
-    const w = window.__ona.game!.workshop!;
+    const w = window.__ona.game!.workshops[0]!;
     return Math.hypot(p.x - w.stopX, p.y - w.stopY);
   });
   expect(where).toBeLessThan(1);

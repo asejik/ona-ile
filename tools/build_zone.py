@@ -794,11 +794,16 @@ def check_names(roads, out_nodes, clues, owner_names):
     return report
 
 
-def build_junctions(out_nodes, roads, roundabouts, targets):
+def build_junctions(out_nodes, roads, roundabouts, targets, hub_rbs=()):
+    """`hub_rbs`: the roundabouts at places people know by name (GERI-1). Where a road out of one leads to no named
+    place, its sign says the road itself, or the first named road that a slip road joins."""
     adj = defaultdict(list)
+    wrong_way = set()
     for ri, r in enumerate(roads):
         for a, b in zip(r["p"], r["p"][1:]):
             if a != b:
+                if r.get("ow"):
+                    wrong_way.add((b, a))
                 adj[a].append((b, ri))
                 adj[b].append((a, ri))
     ring = {i for r in roads if r.get("rb") for i in r["p"]}
@@ -822,6 +827,9 @@ def build_junctions(out_nodes, roads, roundabouts, targets):
         name = roads[ri]["n"]
         prev, cur, d, seen = start, nxt, dist(out_nodes[start], centre), set(members)
         out_h = None
+        # The road for a hub's sign: never one that only comes in.
+        joins = home_rb in hub_rbs and (start, nxt) not in wrong_way
+        road, road_d = (name, 0) if joins else ("", 0)
         while True:
             p = out_nodes[cur]
             d += dist(p, out_nodes[prev])
@@ -851,9 +859,11 @@ def build_junctions(out_nodes, roads, roundabouts, targets):
             prev, cur = cur, nb
             if roads[r2]["n"]:
                 name = roads[r2]["n"]
+                if joins and not road:
+                    road, road_d = name, d
         if out_h is None:
             out_h = head(centre, out_nodes[cur])
-        return out_h, "", 0
+        return out_h, road, road_d
 
     def exits_of(centre, members, home_rb):
         raw = []
@@ -2352,8 +2362,11 @@ def main(src, dst, overrides_path=None):
         if math.hypot(rb["x"] - x, rb["y"] - y) > rb["r"]:
             raise SystemExit(f"hubs: no roundabout at {h['name']}")
         rb["name"] = h["name"] + " Roundabout"
-        stops = [[q["name"], *(round(v, 1) for v in proj({"lat": q["at"][0], "lon": q["at"][1]}))] for q in h["stops"]]
-        hubs.append({"name": h["name"], "x": rb["x"], "y": rb["y"], "r": h["r"], "stops": stops})
+        at = lambda p: [round(v, 1) for v in proj({"lat": p[0], "lon": p[1]})]
+        hubs.append({"name": h["name"], "x": rb["x"], "y": rb["y"], "r": h["r"],
+                     "stops": [[q["name"], *at(q["at"])] for q in h["stops"]],
+                     "roadStops": [[q["name"], *at(q["at"])] for q in h["roadStops"]],
+                     "workshop": at(h["workshop"])})
     for k, rb in enumerate(roundabouts):
         if str(k) in overrides.get("roundaboutNames", {}):
             rb["name"] = overrides["roundaboutNames"][str(k)]
@@ -2622,7 +2635,8 @@ def main(src, dst, overrides_path=None):
         for a in overrides.get("areas", []):
             ax, ay = proj({"lon": a["lon"], "lat": a["lat"]})
             targets.append({"name": a["name"], "x": round(ax, 1), "y": round(ay, 1), "r": NEAR_AREA})
-        junctions = build_junctions(out_nodes, roads, roundabouts, targets)
+        hub_rbs = {k for k, rb in enumerate(roundabouts) if any((rb["x"], rb["y"]) == (h["x"], h["y"]) for h in hubs)}
+        junctions = build_junctions(out_nodes, roads, roundabouts, targets, hub_rbs)
 
     xs = [n[0] for n in out_nodes]
     ys = [n[1] for n in out_nodes]

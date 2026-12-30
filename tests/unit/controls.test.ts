@@ -172,6 +172,22 @@ describe('save code (SYS-1)', () => {
     expect(decodeSaveCode('ONA-3-3CU-20-9-5-6-11-I9RD', 3)).toEqual({ ...game, best: {} });
   });
 
+  it('still loads a code from before a challenge was added, with the times it has (GERI-1)', () => {
+    // The same game with two challenge times instead of three, then all three. New challenges go on the end.
+    const best = { 'po-sadiku': 105.4 };
+    const two = decodeSaveCode('ONA-4-3CU-20-9-5-6-11-TA.0-BP56', 3)!;
+    expect(two).toEqual({ ...game, best });
+    expect(decodeSaveCode('ONA-4-3CU-20-9-5-6-11-TA.0.P5-URHV', 3)).toEqual({
+      ...game,
+      best: { ...best, 'obo-gpo': 90.5 },
+    });
+    // Shared again, it is an ordinary code of today.
+    expect(decodeSaveCode(encodeSaveCode(two), 3)).toEqual(two);
+    // More times than there are challenges: from a newer game, not one of ours.
+    const many = 'ONA-4-3CU-20-9-5-6-11-TA.TA.TA.TA.TA.TA.TA.TA.TA.TA.TA.TA-YKZF';
+    expect(decodeSaveCode(many, 3)).toBeNull();
+  });
+
   it('rejects a version 4 code whose challenge times are garbled', () => {
     const code = encodeSaveCode(game);
     const parts = code.split('-');

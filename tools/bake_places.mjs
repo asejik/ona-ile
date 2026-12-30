@@ -45,7 +45,7 @@ try {
   );
   writeFileSync(file, `${body},"places":${JSON.stringify(places)}}`);
   console.log(
-    `places: ${places.spots.length} stops, workshop ${places.workshop ? 'yes' : 'no'}, ${places.challenges.length} challenges`,
+    `places: ${places.spots.length} stops, ${places.workshops.length} workshops, ${places.challenges.length} challenges`,
   );
 } finally {
   await vite.close();

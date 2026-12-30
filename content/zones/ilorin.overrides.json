@@ -104,14 +104,21 @@
   ],
   "hubs": [
     {
-      "_about": "Places people know by name: the roundabout there takes the name, the big map shows it, each stop gets a passenger stop near it, and there are more traders within `r` metres. The name is spelt as in most news reports of the underpass; OpenStreetMap has it in the name of a mosque nearby.",
+      "_about": "Places people know by name: the roundabout there takes the name, the big map shows it, each stop gets a passenger stop near it, and there are more traders within `r` metres. `roadStops`: a stop about 500 m out on each main road, on the side leading away, named after its road. `workshop`: Oga Lati has a second workshop near this point. Signs at the roundabout name the roads out of it. The name is spelt as in most news reports of the underpass; OpenStreetMap has it in the name of a mosque nearby.",
       "name": "Geri-Alimi",
       "at": [8.4628, 4.5208],
       "r": 190,
       "stops": [
         { "name": "Geri-Alimi, Olohunsogo Road", "at": [8.46347, 4.52028] },
         { "name": "Geri-Alimi, Asa Dam Road", "at": [8.46239, 4.52154] }
-      ]
+      ],
+      "roadStops": [
+        { "name": "Airport Road", "at": [8.4589, 4.51734] },
+        { "name": "Abdul Aziz Attah Road", "at": [8.46626, 4.52384] },
+        { "name": "Olohunsogo Road", "at": [8.46596, 4.51703] },
+        { "name": "Asa Dam Road", "at": [8.46036, 4.52451] }
+      ],
+      "workshop": [8.4644, 4.5189]
     }
   ]
 }

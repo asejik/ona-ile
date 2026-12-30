@@ -23,10 +23,12 @@ export interface Markers {
   /** Point ~18 m along the route the arrow should face, or null to hide it. */
   setArrowTarget(target: { x: number; y: number } | null): void;
   setNotebook(places: { x: number; y: number; found: boolean }[]): void;
-  /** Oga Lati's workshop (DMG-4): a spanner board on the kerb and a paper ring where the keke stops. */
-  setWorkshop(spot: Spot | null): void;
+  /** Oga Lati's workshops (DMG-4): a spanner board on the kerb and a paper ring where the keke stops. */
+  setWorkshops(spots: readonly Spot[]): void;
   /** Timed challenge boards (TIME-1): a yellow stopwatch board on the kerb and a yellow ring to stop in. */
   setChallenges(starts: Spot[]): void;
+  /** Where each marker is drawn: its place and its height, for tests. */
+  heights(): { x: number; y: number; h: number }[];
   /** `level`: 1 when the keke is up on a flyover's deck (R3b). */
   update(player: { x: number; y: number }, time: number, level?: number): void;
 }
@@ -151,7 +153,18 @@ const CHALLENGE_BOARD = () => {
 };
 
 export function createMarkers(scene: THREE.Scene, keke: THREE.Group, terrain: Terrain): Markers {
-  const ground = (x: number, y: number) => terrain.heightAt(x, y);
+  // Markers can stand far from the keke, where the ground's heights haven't loaded yet (they read 0 until then),
+  // so each one's height is read again every frame.
+  const standing = new Map<THREE.Object3D, { x: number; y: number; up: number }>();
+  /** Stands `o` at (x, y), `up` metres above the ground, for as long as it is in the scene. */
+  const stand = (o: THREE.Object3D, x: number, y: number, up = 0) => {
+    standing.set(o, { x, y, up });
+    o.position.set(x, terrain.heightAt(x, y) + up, -y);
+  };
+  const drop = (...list: THREE.Object3D[]) => {
+    scene.remove(...list);
+    for (const o of list) standing.delete(o);
+  };
   const coinMat = COIN();
   const bookMat = BOOK();
   const spannerMat = SPANNER();
@@ -217,39 +230,33 @@ export function createMarkers(scene: THREE.Scene, keke: THREE.Group, terrain: Te
   scene.add(arrow);
   let arrowTarget: { x: number; y: number } | null = null;
 
-  const workshop = new THREE.Group();
-  const workshopRing = ring(workshopMat);
-  const spanner = new THREE.Sprite(spannerMat);
-  spanner.scale.set(3, 3, 1);
   const post = new THREE.Mesh(
     new THREE.CylinderGeometry(0.07, 0.07, 3.2, 6).translate(0, 1.6, 0),
     new THREE.MeshLambertMaterial({ color: '#8C8C8C' }),
   );
-  workshop.visible = workshopRing.visible = false;
-  let workshopAt: Spot | null = null;
-  workshop.add(post, spanner);
-  scene.add(workshop, workshopRing);
+  const workshops: THREE.Object3D[] = [];
+  const spanners: { sprite: THREE.Sprite; x: number; y: number }[] = [];
 
   const boardMat = CHALLENGE_BOARD();
   const boards: THREE.Object3D[] = [];
   const boardSigns: { sprite: THREE.Sprite; x: number; y: number }[] = [];
 
   let rider: THREE.Mesh | null = null;
-  const books: { sprite: THREE.Sprite; beam: THREE.Mesh; x: number; y: number; g: number }[] = [];
+  const books: { sprite: THREE.Sprite; beam: THREE.Mesh }[] = [];
 
   return {
     setWaiting(list) {
       const keep = new Set(list.map((w) => w.id));
       for (const [id, w] of waiting) {
         if (!keep.has(id)) {
-          scene.remove(w.group, w.ring);
+          drop(w.group, w.ring);
           waiting.delete(id);
         }
       }
       for (const w of list) {
         if (waiting.has(w.id)) continue;
         const group = new THREE.Group();
-        group.position.set(w.spot.kerbX, ground(w.spot.kerbX, w.spot.kerbY), -w.spot.kerbY);
+        stand(group, w.spot.kerbX, w.spot.kerbY);
         const person = new THREE.Mesh(personGeometry(w.cloth, w.cap ? { cap: w.cap } : {}), VERTEX_COLOURS);
         person.castShadow = true;
         // Face the road.
@@ -259,7 +266,7 @@ export function createMarkers(scene: THREE.Scene, keke: THREE.Group, terrain: Te
         coin.position.y = 3.6;
         group.add(person, coin);
         const r = ring(pickupMat);
-        r.position.set(w.spot.stopX, ground(w.spot.stopX, w.spot.stopY) + 0.09, -w.spot.stopY);
+        stand(r, w.spot.stopX, w.spot.stopY, 0.09);
         scene.add(group, r);
         waiting.set(w.id, { group, ring: r, coin, spot: w.spot });
       }
@@ -279,9 +286,8 @@ export function createMarkers(scene: THREE.Scene, keke: THREE.Group, terrain: Te
     setDestination(spot) {
       dest.visible = beacon.visible = spot !== null;
       if (spot) {
-        const g = ground(spot.stopX, spot.stopY);
-        dest.position.set(spot.stopX, g + 0.09, -spot.stopY);
-        beacon.position.set(spot.stopX, g + 35, -spot.stopY);
+        stand(dest, spot.stopX, spot.stopY, 0.09);
+        stand(beacon, spot.stopX, spot.stopY, 35);
       }
     },
     setArrowTarget(t) {
@@ -289,14 +295,13 @@ export function createMarkers(scene: THREE.Scene, keke: THREE.Group, terrain: Te
       arrow.visible = t !== null;
     },
     setNotebook(places) {
-      for (const b of books) scene.remove(b.sprite, b.beam);
+      for (const b of books) drop(b.sprite, b.beam);
       books.length = 0;
       for (const p of places) {
         if (p.found) continue;
         const s = new THREE.Sprite(bookMat);
         s.scale.set(4.2, 4.2, 1);
-        const g = ground(p.x, p.y);
-        s.position.set(p.x, g + 9, -p.y);
+        stand(s, p.x, p.y, 9);
         const beam = new THREE.Mesh(
           new THREE.CylinderGeometry(0.6, 0.6, 40, 10, 1, true),
           new THREE.MeshBasicMaterial({
@@ -309,39 +314,52 @@ export function createMarkers(scene: THREE.Scene, keke: THREE.Group, terrain: Te
             side: THREE.DoubleSide,
           }),
         );
-        beam.position.set(p.x, g + 20, -p.y);
+        stand(beam, p.x, p.y, 20);
         scene.add(s, beam);
-        books.push({ sprite: s, beam, x: p.x, y: p.y, g });
+        books.push({ sprite: s, beam });
       }
     },
-    setWorkshop(spot) {
-      workshopAt = spot;
-      workshop.visible = workshopRing.visible = spot !== null;
-      if (!spot) return;
-      workshop.position.set(spot.kerbX, ground(spot.kerbX, spot.kerbY), -spot.kerbY);
-      spanner.position.y = 4.4;
-      workshopRing.position.set(spot.stopX, ground(spot.stopX, spot.stopY) + 0.09, -spot.stopY);
+    setWorkshops(spots) {
+      drop(...workshops);
+      workshops.length = 0;
+      spanners.length = 0;
+      for (const s of spots) {
+        const board = new THREE.Group();
+        stand(board, s.kerbX, s.kerbY);
+        const spanner = new THREE.Sprite(spannerMat);
+        spanner.scale.set(3, 3, 1);
+        spanner.position.y = 4.4;
+        board.add(post.clone(), spanner);
+        const r = ring(workshopMat);
+        stand(r, s.stopX, s.stopY, 0.09);
+        scene.add(board, r);
+        workshops.push(board, r);
+        spanners.push({ sprite: spanner, x: s.kerbX, y: s.kerbY });
+      }
     },
     setChallenges(starts) {
-      for (const b of boards) scene.remove(b);
+      drop(...boards);
       boards.length = 0;
       boardSigns.length = 0;
       for (const s of starts) {
-        const g = ground(s.kerbX, s.kerbY);
         const board = new THREE.Group();
-        board.position.set(s.kerbX, g, -s.kerbY);
+        stand(board, s.kerbX, s.kerbY);
         const sign = new THREE.Sprite(boardMat);
         sign.scale.set(5, 2, 1);
         sign.position.y = 4.2;
         board.add(post.clone(), sign);
         const r = ring(pickupMat);
-        r.position.set(s.stopX, ground(s.stopX, s.stopY) + 0.09, -s.stopY);
+        stand(r, s.stopX, s.stopY, 0.09);
         scene.add(board, r);
         boards.push(board, r);
         boardSigns.push({ sprite: sign, x: s.kerbX, y: s.kerbY });
       }
     },
+    heights() {
+      return [...standing].map(([o, s]) => ({ x: s.x, y: s.y, h: o.position.y }));
+    },
     update(player, time, level = 0) {
+      for (const [o, s] of standing) o.position.y = terrain.heightAt(s.x, s.y) + s.up;
       const pulse = 1 + Math.sin(time * 4) * 0.06;
       for (const w of waiting.values()) {
         w.ring.scale.set(pulse, 1, pulse);
@@ -351,11 +369,10 @@ export function createMarkers(scene: THREE.Scene, keke: THREE.Group, terrain: Te
       }
       dest.scale.set(pulse, 1, pulse);
       // Like the coins, the spanner would fill the view when parked right beside it.
-      for (const b of boardSigns) b.sprite.visible = Math.hypot(player.x - b.x, player.y - b.y) > 12;
-      if (workshopAt)
-        spanner.visible = Math.hypot(player.x - workshopAt.kerbX, player.y - workshopAt.kerbY) > 12;
+      for (const b of [...boardSigns, ...spanners])
+        b.sprite.visible = Math.hypot(player.x - b.x, player.y - b.y) > 12;
       books.forEach((b, i) => {
-        b.sprite.position.y = b.g + 9 + Math.sin(time * 2 + i) * 0.4;
+        b.sprite.position.y += Math.sin(time * 2 + i) * 0.4;
       });
       if (arrowTarget) {
         const a = Math.atan2(arrowTarget.y - player.y, arrowTarget.x - player.x);

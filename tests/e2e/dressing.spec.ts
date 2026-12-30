@@ -38,3 +38,35 @@ test('a passenger at Geri-Alimi asks for a ride somewhere else (GERI-1)', async 
   expect(await page.evaluate(() => window.__ona.game!.trip!.to)).not.toContain('Geri-Alimi');
   expect(errors).toEqual([]);
 });
+
+test('a breakdown at Geri-Alimi is towed to the workshop there, not to the Post Office (GERI-1)', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await startGame(page);
+  const [px, py, h] = cityZone().hubs[0]!.stops[0]!.slice(1).concat(0) as number[];
+  await page.evaluate(([x, y, a]) => window.__ona.game!.teleport(x!, y!, a!), [px, py, h]);
+  await page.evaluate(() => window.__ona.game!.setDamage(100));
+  await page.locator('#dialog').getByRole('button', { name: "Tow it to Oga Lati's" }).click();
+  await expect(page.locator('#dialog')).toContainText('Full repair');
+  const [there, home] = await page.evaluate(() => {
+    const p = window.__ona.player!;
+    const far = (w: { stopX: number; stopY: number }) => Math.hypot(p.x - w.stopX, p.y - w.stopY);
+    const [a, b] = window.__ona.game!.workshops;
+    return [far(b!), far(a!)];
+  });
+  expect(there).toBeLessThan(1);
+  expect(home).toBeGreaterThan(3000);
+  // Its board and ring stand on the ground, though that ground had not loaded when the game placed them.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const p = window.__ona.player!;
+        const near = window.__ona.marks!.filter((m) => Math.hypot(m.x - p.x, m.y - p.y) < 30);
+        return near.map((m) => Math.round(m.up)).sort();
+      }),
+    )
+    .toEqual([0, 0]);
+  const buried = await page.evaluate(() => window.__ona.marks!.filter((m) => m.up < -0.01).length);
+  expect(buried).toBe(0);
+});
