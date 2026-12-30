@@ -143,7 +143,7 @@ describe('save code (SYS-1)', () => {
 
   it('carries the whole game and comes back the same', () => {
     const code = encodeSaveCode(game);
-    expect(code).toMatch(/^ONA-4(-[0-9A-Z.]+){8}$/);
+    expect(code).toMatch(/^ONA-5(-[0-9A-Z.]+){9}$/);
     expect(decodeSaveCode(code, 3)).toEqual(game);
   });
 
@@ -188,7 +188,31 @@ describe('save code (SYS-1)', () => {
     expect(decodeSaveCode(many, 3)).toBeNull();
   });
 
-  it('rejects a version 4 code whose challenge times are garbled', () => {
+  it('still loads a version 4 code from before Stage 1, still in the Prologue', () => {
+    // Made by the version 4 encoder from the same game.
+    const old = decodeSaveCode('ONA-4-3CU-20-9-5-6-11-TA.0.P5-URHV', 3)!;
+    expect(old).toMatchObject({ stage: 0, stageFrom: 0, signRides: 0, stars: 0 });
+  });
+
+  it('carries how far Stage 1 has got, and rejects a garbled stage', () => {
+    const later = {
+      ...game,
+      pages: [true, false, true, true],
+      stageDone: true,
+      stage: 1,
+      stageFrom: 5200,
+      signRides: 2,
+      stars: 3,
+      best: { 'ga-parcel': 98.7 },
+    };
+    const code = encodeSaveCode(later);
+    expect(decodeSaveCode(code, 4)).toEqual(later);
+    const parts = code.split('-');
+    parts[10] = '1.2';
+    expect(decodeSaveCode(parts.join('-'), 4)).toBeNull();
+  });
+
+  it('rejects a code whose challenge times are garbled', () => {
     const code = encodeSaveCode(game);
     const parts = code.split('-');
     parts[8] = 'ZZZZZ.1';

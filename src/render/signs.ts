@@ -9,9 +9,9 @@ import * as THREE from 'three';
 import { signText, type SignPost } from '../world/signs';
 import type { Terrain } from '../world/terrain';
 
-const SIGN_GREEN = '#0E5A36';
-const SIGN_WHITE = '#FFFFFF';
-const POLE_GREY = '#8C8C8C';
+export const SIGN_GREEN = '#0E5A36';
+export const SIGN_WHITE = '#FFFFFF';
+export const POLE_GREY = '#8C8C8C';
 
 const ATLAS_W = 2048;
 const ROW_H = 64;

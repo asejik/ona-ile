@@ -3,6 +3,7 @@
  * posts at its junctions and its trees. Each depends only on the data (never on what was placed before),
  * so a tile is furnished the same way whichever order the tiles load in.
  */
+import type { ApproachBoard } from './approach';
 import type { Obstacles } from './collision';
 import type { Flyovers } from './flyovers';
 import {
@@ -33,6 +34,8 @@ export interface Furnished {
   yard: Stall[];
   sellers: Stand[];
   posts: SignPost[];
+  /** The big direction boards whose poles stand here (Stage 1). */
+  boards: ApproachBoard[];
   /** The electricity poles that stand here (REAL-2). */
   poles: Pole[];
   trees: Tree[];
@@ -180,6 +183,9 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
       (fly.under.near(x, y, 15) &&
         area.buildings.some((b) => insidePolygon(offsetPolygon(b.slice(1), POST_BUILDING_CLEAR), x, y))),
   );
+  const boards = (zone.places?.boards ?? []).filter(
+    (b) => b.x >= region.x0 && b.x < region.x1 && b.y >= region.y0 && b.y < region.y1,
+  );
   const trees = realTrees(area, (x, y) => solid.collide(x, y, 0.8).hit || noRoom(x, y, TREE_DECK_CLEAR));
   // A pole stands where there is room for it, so a wire knows from the data alone whether its other end does.
   const poles = (ctx.poles?.(col, row) ?? []).filter((p) => poleStands(ctx, p, nearTree));
@@ -204,12 +210,14 @@ export function furnishTile(ctx: FurnishContext, area: ZoneArea, col: number, ro
     yard,
     sellers,
     posts,
+    boards,
     poles,
     trees,
     solid: [
       ...kiosks.map((k) => k.poly),
       ...[...stalls, ...yard].map((s) => s.poly),
       ...posts.map((p) => circlePolygon(p.x, p.y, 0.25, 6)),
+      ...boards.map((b) => circlePolygon(b.x, b.y, 0.25, 6)),
       ...poles.map((p) => circlePolygon(p.x, p.y, POLE_R, 6)),
     ],
   };

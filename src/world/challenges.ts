@@ -12,6 +12,8 @@ export interface ChallengeDef {
   id: string;
   from: string;
   to: string;
+  /** The stage that opens it, when it isn't there from the start. */
+  stage?: number;
 }
 
 export interface ChallengePlace {

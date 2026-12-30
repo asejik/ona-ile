@@ -15,6 +15,7 @@ import {
   startsPulling,
 } from './sim/damage';
 import {
+  REACH_M,
   addRespect,
   askPrice,
   bumpComfort,
@@ -26,10 +27,12 @@ import {
   scoreTrip,
   startTrip,
   stepTrip,
+  waitAt,
   type GameState,
   type Offer,
   type Trip,
 } from './sim/rides';
+import { bySigns, guided, startSignRide, stepSignRide, type SignRide } from './sim/signride';
 import {
   FINE,
   FINE_RESPECT,
@@ -54,12 +57,11 @@ import type { PotholeHit } from './sim/potholes';
 import type { Wear } from './sim/vehicle';
 import {
   BREAKDOWN,
+  CHALLENGES,
   CHALLENGE_LINES,
   INTRO,
   LATI,
   LINES,
-  PROLOGUE_GOAL,
-  STAGE_DONE,
   CAST,
   PASSENGERS,
   naira,
@@ -68,6 +70,21 @@ import {
   type Passenger,
   type Who,
 } from './story/content';
+import {
+  PARCEL,
+  PARCEL_PAY,
+  SIGN_RIDES,
+  SIGN_ROADS,
+  SIGN_STAGE,
+  STAGE1_LINES,
+  STAGES,
+  STAR_RESPECT,
+  earned,
+  pagesSoFar,
+  stage1Done,
+  stage1Stars,
+  type NotebookPlace,
+} from './story/stages';
 import type { Sound } from './ui/audio';
 import type { DialogButton, Dialogs } from './ui/dialog';
 import type { TrackerState } from './ui/tracker';
@@ -75,6 +92,7 @@ import type { ChallengePlace } from './world/challenges';
 import type { RoadNetwork } from './world/roads';
 import { growingTree, routeFrom, type Route, type RouteTree } from './world/routing';
 import { atSpot as atStop, type Spot } from './world/spots';
+import type { Pose } from './world/start';
 import { nearestWorkshop } from './world/workshop';
 import type { Zone } from './world/zone';
 
@@ -98,7 +116,15 @@ export interface RideLoop {
    * nearest waiting passenger. Null when there is nowhere to go. Drawn on the minimap and the full map.
    */
   readonly route: Route | null;
+  /** False while the passenger's road has to be found by the signs (Stage 1): no pin, arrow or line shows it. */
+  readonly guided: boolean;
+  /** The timed challenges open at this stage. */
+  readonly challenges: ChallengePlace[];
+  /** The next stage, or the choice of where to drive, for the pause menu. Null when there is neither. */
+  readonly travel: 'stage' | 'place' | null;
   begin(fresh: boolean): void;
+  /** Opens the card `travel` stands for. */
+  openTravel(): void;
   update(dt: number, player: { x: number; y: number; h: number; v: number }, onRoad: boolean): void;
   /** A collision at `impact` m/s: the passenger's comfort and the keke's damage (DMG-1). */
   bump(impact: number): void;
@@ -109,14 +135,26 @@ export interface RideLoop {
   honk(player: { x: number; y: number }): void;
   wardenEvents(events: WardenEvent[]): void;
   takePhoto(): void;
+  /** Starts the stage again, from its start. */
   restart(): void;
   /** Replaces the game with one from a save code. */
   load(next: GameState): void;
   tracker(player: { x: number; y: number }): TrackerState;
 }
 
+type Player = { x: number; y: number; h: number; v: number };
+
 export interface RideDeps {
   zone: Zone;
+  /** The keke. */
+  player: Player;
+  /** The places in Baba's notebook, in the order of the saved pages. */
+  notebook: NotebookPlace[];
+  /** Where the keke starts at the Post Office, and at Geri-Alimi (null on a map without it). */
+  home: Pose;
+  hub: Pose | null;
+  /** Waits until the map around the keke has loaded, after it was moved, then calls `then`. */
+  arrive: (then: () => void) => void;
   roads: RoadNetwork;
   spots: Spot[];
   saves: SaveStore;
@@ -141,7 +179,7 @@ const STOP_TREES = 12;
 export function createRideLoop(d: RideDeps): RideLoop {
   /** At a stop: stopped there, on the ground (R3b: not passing over it on a flyover's deck). */
   const atSpot = (s: Spot, x: number, y: number, speed: number) => !d.level?.() && atStop(s, x, y, speed);
-  const pages = d.zone.notebook.length;
+  const pages = d.notebook.length;
   let state: GameState = d.saves.load() ?? newGame(pages);
   let trip: Trip | null = null;
   let offers: Offer[] = [];
@@ -161,6 +199,8 @@ export function createRideLoop(d: RideDeps): RideLoop {
     return t;
   };
   let photoTarget: number | null = null;
+  /** Stage 1: the ride under way has to be found by the road signs. */
+  let signs: SignRide | null = null;
   /** The timed challenge being driven (TIME-1). */
   let run: (Run & { place: ChallengePlace }) | null = null;
   /** Boards whose card has shown, until the keke drives away from them. */
@@ -181,8 +221,46 @@ export function createRideLoop(d: RideDeps): RideLoop {
     );
   const syncNotebook = () =>
     d.markers.setNotebook(
-      d.zone.notebook.map((p, i) => ({ x: p.x, y: p.y, found: state.pages[i] === true })),
+      d.notebook
+        .filter((p, i) => p.stage <= state.stage && !state.pages[i])
+        .map((p) => ({ x: p.x, y: p.y, found: false })),
     );
+  /** What the stage has open: its notebook places and challenge boards. */
+  const openChallenges = () =>
+    d.challenges.filter((c) => (CHALLENGES.find((x) => x.id === c.id)?.stage ?? 0) <= state.stage);
+  const syncStage = () => {
+    syncNotebook();
+    d.markers.setChallenges(openChallenges().map((c) => c.start));
+  };
+
+  // ---- Stage 1: rides found by the road signs ----
+  const hub = d.zone.hubs[0];
+  const isHub = (spot: number) => hub !== undefined && d.spots[spot]!.hub === hub.name;
+  const onSignRoad = (spot: number) => (SIGN_ROADS as readonly string[]).includes(d.spots[spot]!.name);
+  /** Are the rides at Geri-Alimi the lesson's? Elsewhere, and once it is learnt, passengers are as usual. */
+  const learning = (at: { x: number; y: number }) =>
+    hub !== undefined &&
+    state.stage === SIGN_STAGE &&
+    state.signRides < SIGN_RIDES &&
+    Math.hypot(at.x - hub.x, at.y - hub.y) < REACH_M;
+  /** While they are, passengers wait only at Geri-Alimi: everyone else's stops are busy. */
+  const elsewhere = d.spots.map((_, i) => i).filter((i) => !isHub(i) && !onSignRoad(i));
+  /** Where a passenger of the lesson goes: from the roundabout, out on the next road; from a road, back there. */
+  const lessonDestination = (from: number) => {
+    let to: number[];
+    if (isHub(from)) {
+      const next = SIGN_ROADS[state.signRides]!;
+      const own = d.spots[from]!.name.endsWith(next);
+      to = [d.spots.findIndex((s) => s.name === (own ? SIGN_ROADS[SIGN_RIDES]! : next))];
+    } else to = d.spots.map((_, i) => i).filter(isHub);
+    return to
+      .map((spot) => {
+        const tree = stopTree(spot);
+        tree.reach(d.spots[from]!.node);
+        return { spot, tree, d: tree.dist[d.spots[from]!.node]! };
+      })
+      .sort((a, b) => a.d - b.d)[0]!;
+  };
 
   const removeOffer = (o: Offer) => {
     offers = offers.filter((x) => x !== o);
@@ -192,14 +270,19 @@ export function createRideLoop(d: RideDeps): RideLoop {
   const respect = (delta: number) => addRespect(state, delta);
 
   const openPickup = (o: Offer) => {
-    const dest = chooseDestination(
-      d.roads,
-      d.spots,
-      o.spot,
-      offers.map((x) => x.spot),
-      d.rand,
-      stopTree,
-    );
+    const from = d.spots[o.spot]!;
+    const lesson = learning({ x: from.stopX, y: from.stopY }) && (isHub(o.spot) || onSignRoad(o.spot));
+    const bySign = lesson && isHub(o.spot);
+    const dest = lesson
+      ? lessonDestination(o.spot)
+      : chooseDestination(
+          d.roads,
+          d.spots,
+          o.spot,
+          offers.map((x) => x.spot),
+          d.rand,
+          stopTree,
+        );
     if (!dest) {
       o.blocked = true;
       return;
@@ -209,21 +292,22 @@ export function createRideLoop(d: RideDeps): RideLoop {
     const destName = d.spots[dest.spot]!.name;
     d.dialogs.show({
       who: who(o.pax),
-      text: pick(LINES.pickup, d.rand).replace('{d}', destName),
+      text: pick(bySign ? STAGE1_LINES.pickup : LINES.pickup, d.rand).replace('{d}', destName),
       rows: [
         { label: 'Destination', value: destName },
         { label: 'Distance by road', value: `${Math.round(dest.d)} m` },
         { label: 'Fare offered', value: naira(fare) },
       ],
+      ...(bySign ? { note: 'No green line on this ride. Follow the road signs.' } : {}),
       buttons: [
-        { label: `Accept ${naira(fare)}`, onClick: () => begin(o, dest, fare) },
+        { label: `Accept ${naira(fare)}`, onClick: () => begin(o, dest, fare, bySign) },
         {
           label: `Ask for ${naira(ask)}`,
           kind: 'outline',
           onClick: () => {
             if (d.rand() < haggleChance(state.respect)) {
               d.dialogs.toast(pick(LINES.haggleYes, d.rand), 'good', 2600, o.pax.name);
-              begin(o, dest, ask);
+              begin(o, dest, ask, bySign);
             } else {
               d.dialogs.toast(pick(LINES.haggleNo, d.rand), 'bad', 2600, o.pax.name);
               respect(-1);
@@ -237,19 +321,39 @@ export function createRideLoop(d: RideDeps): RideLoop {
     });
   };
 
-  const begin = (o: Offer, dest: NonNullable<ReturnType<typeof chooseDestination>>, fare: number) => {
+  const begin = (
+    o: Offer,
+    dest: NonNullable<ReturnType<typeof chooseDestination>>,
+    fare: number,
+    bySign: boolean,
+  ) => {
     removeOffer(o);
+    const to = d.spots[dest.spot]!;
+    signs = bySign ? startSignRide(hub!, { x: to.stopX, y: to.stopY }) : null;
+    // In the lesson, the next passenger waits where this one gets down.
+    if (learning({ x: to.stopX, y: to.stopY }) && (isHub(dest.spot) || onSignRoad(dest.spot))) {
+      waitAt(offers, dest.spot, state, d.rand);
+      syncWaiting();
+    }
     trip = startTrip(o.pax, o.spot, dest, fare, d.rand);
     route = null;
     routeTimer = 0;
     d.markers.setRider({ cloth: o.pax.cloth, ...(o.pax.cap ? { cap: o.pax.cap } : {}) });
-    d.markers.setDestination(d.spots[dest.spot]!);
+    d.markers.setDestination(to, !signs);
     d.sound.coin();
   };
 
   const endTrip = () => {
     const t = trip!;
     const r = scoreTrip(t, d.rand);
+    let note = '';
+    if (signs) {
+      if (bySigns(signs)) {
+        state.signRides++;
+        note = `${STAGE1_LINES.counted}: ${state.signRides} of ${SIGN_RIDES}`;
+      } else note = STAGE1_LINES.notCounted;
+      signs = null;
+    }
     state.money += r.total;
     state.rides++;
     respect(r.respect);
@@ -272,6 +376,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
       who: who(t.pax),
       text: line,
       stars: r.stars,
+      ...(note ? { note } : {}),
       rows: [
         { label: r.onTime ? 'Fare' : 'Fare (late, 20% off)', value: naira(r.base) },
         { label: 'On-time bonus', value: naira(r.bonus) },
@@ -283,22 +388,59 @@ export function createRideLoop(d: RideDeps): RideLoop {
     });
   };
 
+  /** Ends the stage once all it asks for is done; later, a page or Respect can still add a star. */
   const checkStage = () => {
-    if (state.stageDone || state.money < PROLOGUE_GOAL) return;
-    state.stageDone = true;
+    if (state.stage === 0) {
+      if (state.stageDone || state.money < STAGES[0]!.goal) return;
+      state.stageDone = true;
+      save();
+      stageCard();
+      return;
+    }
+    if (!state.stars && !stage1Done(state)) return;
+    const first = !state.stars;
+    const stars = Math.max(state.stars, stage1Stars(state, d.notebook));
+    if (stars === state.stars) return;
+    state.stars = stars;
     save();
-    d.dialogs.chain(STAGE_DONE, () =>
+    if (first) stageCard();
+    else d.dialogs.toast(`Stage 1 now has ${stars} of 3 stars.`, 'good', 3600);
+  };
+  const stageCard = () => {
+    const stage = STAGES[state.stage]!;
+    const last = state.stage === SIGN_STAGE;
+    const page = d.notebook.findIndex((p) => p.stage === state.stage);
+    d.dialogs.chain(stage.done, () =>
       d.dialogs.show({
         who: {
-          name: 'Prologue complete',
-          role: 'Post Office and Unity Road',
+          name: `${stage.name} complete`,
+          role: stage.area,
           colour: '#1F6B45',
           initial: '★',
         },
-        text: "Mama's medicine is paid for. You can keep driving to earn more and find Baba's places.",
+        text: stage.complete,
+        ...(last
+          ? {
+              stars: state.stars,
+              outOf: 3,
+              rows: [
+                { label: 'Stage finished', value: 'Star' },
+                { label: "Baba's page", value: state.pages[page] ? 'Star' : 'Not found yet' },
+                {
+                  label: `Respect ${STAR_RESPECT}`,
+                  value: state.respect >= STAR_RESPECT ? 'Star' : `${state.respect} so far`,
+                },
+              ],
+            }
+          : {}),
         buttons: [
-          { label: 'Keep driving' },
-          { label: 'Restart prologue', kind: 'outline', onClick: () => loop.restart() },
+          ...(loop.travel === 'stage' ? [{ label: 'Go to Stage 1', onClick: () => startStage() }] : []),
+          { label: 'Keep driving', ...(loop.travel === 'stage' ? { kind: 'outline' as const } : {}) },
+          {
+            label: `Restart ${stage.name.toLowerCase()}`,
+            kind: 'outline',
+            onClick: () => loop.restart(),
+          },
         ],
       }),
     );
@@ -308,6 +450,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
   const replace = (next: GameState) => {
     offers = [];
     trip = null;
+    signs = null;
     run = null;
     route = null;
     syncWaiting();
@@ -316,7 +459,54 @@ export function createRideLoop(d: RideDeps): RideLoop {
     d.markers.setArrowTarget(null);
     state = next;
     save();
-    syncNotebook();
+    syncStage();
+  };
+
+  /** Puts the keke at the start of a place, with nobody aboard. At Geri-Alimi the first passenger is just ahead. */
+  const goTo = (pose: Pose, then: () => void = () => undefined) => {
+    replace(state);
+    Object.assign(d.player, pose, { v: 0 });
+    if (learning(pose)) {
+      waitAt(
+        offers,
+        d.spots.findIndex((_, i) => isHub(i)),
+        state,
+        d.rand,
+      );
+      syncWaiting();
+    }
+    d.arrive(then);
+  };
+  /** The next morning: Stage 1 begins at Geri-Alimi. */
+  const startStage = () => {
+    state = { ...state, stage: SIGN_STAGE, stageFrom: state.money, signRides: 0, stars: 0 };
+    goTo(d.hub!, () =>
+      d.dialogs.chain(STAGE1_LINES.opening, () => d.dialogs.toast(STAGE1_LINES.start, '', 6000)),
+    );
+  };
+  const travelCard = (stay: boolean) => {
+    const next = loop.travel === 'stage';
+    d.dialogs.show({
+      who: {
+        name: next ? 'The next morning' : 'Where to?',
+        role: next ? 'Stage 1 · Geri-Alimi' : STAGES[state.stage]!.name,
+        colour: '#1F6B45',
+        initial: next ? '★' : '?',
+      },
+      text: next
+        ? "Mama's medicine is paid for. Now it is time to learn the city, at Geri-Alimi."
+        : 'Where will you drive from?',
+      buttons: next
+        ? [
+            { label: 'Go to Stage 1', onClick: startStage },
+            { label: 'Stay here for now', kind: 'outline' },
+          ]
+        : [
+            { label: 'Geri-Alimi', onClick: () => goTo(d.hub!) },
+            { label: 'Post Office', kind: 'outline', onClick: () => goTo(d.home) },
+            ...(stay ? [{ label: 'Stay here', kind: 'outline' as const }] : []),
+          ],
+    });
   };
 
   const damage = (amount: number) => {
@@ -375,6 +565,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
     if (trip) {
       const t = trip;
       trip = null;
+      signs = null;
       route = null;
       d.markers.setRider(null);
       d.markers.setDestination(null);
@@ -403,13 +594,15 @@ export function createRideLoop(d: RideDeps): RideLoop {
   };
 
   // ---- Timed challenges (TIME-1) ----
-  type Player = { x: number; y: number; h: number; v: number };
-  const challengeWho = (p: ChallengePlace): Who => ({
-    name: 'Timed challenge',
-    role: `${p.from} to ${p.to}`,
-    colour: '#8A6508',
-    initial: '⏱',
-  });
+  const challengeWho = (p: ChallengePlace): Who =>
+    p.id === PARCEL
+      ? STAGE1_LINES.risi.who
+      : {
+          name: 'Timed challenge',
+          role: `${p.from} to ${p.to}`,
+          colour: '#8A6508',
+          initial: '⏱',
+        };
   const medalRows = (p: ChallengePlace) => {
     const m = medalTimes(p.d);
     const best = state.best[p.id];
@@ -440,16 +633,25 @@ export function createRideLoop(d: RideDeps): RideLoop {
     player.v = 0;
     d.dialogs.show({
       who: challengeWho(p),
-      text: `Drive to ${p.to} as fast as you can and stop in the green ring. Get there inside the bronze time to finish.`,
-      rows: [{ label: 'Distance by road', value: `${Math.round(p.d)} m` }, ...medalRows(p)],
+      text:
+        p.id === PARCEL
+          ? STAGE1_LINES.risi.offer
+          : `Drive to ${p.to} as fast as you can and stop in the green ring. Get there inside the bronze time to finish.`,
+      rows: [
+        { label: 'Distance by road', value: `${Math.round(p.d)} m` },
+        ...medalRows(p),
+        ...(p.id === PARCEL && state.best[PARCEL] === undefined
+          ? [{ label: 'She pays', value: naira(PARCEL_PAY) }]
+          : []),
+      ],
       buttons: [
-        { label: 'Start', onClick: () => beginRun(p, player) },
+        { label: p.id === PARCEL ? 'Take the parcel' : 'Start', onClick: () => beginRun(p, player) },
         { label: 'Not now', kind: 'outline' },
       ],
     });
   };
   const afterRun = (p: ChallengePlace, player: Player) => [
-    { label: 'Keep driving' },
+    { label: 'Keep driving', onClick: checkStage },
     { label: 'Try again', kind: 'outline' as const, onClick: () => beginRun(p, player) },
   ];
   const finishRun = (player: Player) => {
@@ -461,20 +663,29 @@ export function createRideLoop(d: RideDeps): RideLoop {
     const medal: Medal | null = medalFor(t, r.medals);
     const prev = state.best[p.id];
     const record = prev === undefined || t < prev;
+    // Stage 1's parcel is paid for once.
+    const pay = p.id === PARCEL && prev === undefined ? PARCEL_PAY : 0;
     if (record) {
       state.best[p.id] = t;
+      state.money += pay;
       save();
     }
     d.sound.coin();
     d.dialogs.show({
       who: challengeWho(p),
-      text: medal ? CHALLENGE_LINES[medal] : CHALLENGE_LINES.timeup,
+      text:
+        p.id === PARCEL
+          ? STAGE1_LINES.risi.delivered
+          : medal
+            ? CHALLENGE_LINES[medal]
+            : CHALLENGE_LINES.timeup,
       ...(record && prev !== undefined
         ? { note: `New best time. Your old best was ${clock(prev, true)}.` }
         : {}),
       rows: [
         { label: 'Your time', value: clock(t, true), total: true },
         { label: 'Medal', value: medal ? medal[0]!.toUpperCase() + medal.slice(1) : 'None' },
+        ...(pay ? [{ label: 'Iya Risi paid you', value: naira(pay) }] : []),
         ...medalRows(p),
       ],
       buttons: afterRun(p, player),
@@ -485,7 +696,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
     endRun();
     d.dialogs.show({
       who: challengeWho(p),
-      text: CHALLENGE_LINES.timeup,
+      text: p.id === PARCEL ? STAGE1_LINES.risi.late : CHALLENGE_LINES.timeup,
       rows: medalRows(p),
       buttons: afterRun(p, player),
     });
@@ -514,7 +725,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
   };
   /** Opens a board's card when the keke stops at it with no passenger aboard. True when a card opened. */
   const checkBoards = (player: Player): boolean => {
-    for (const p of d.challenges) {
+    for (const p of openChallenges()) {
       const s = p.start;
       if (boardShown.has(p.id) && Math.hypot(player.x - s.stopX, player.y - s.stopY) > 11)
         boardShown.delete(p.id);
@@ -528,6 +739,35 @@ export function createRideLoop(d: RideDeps): RideLoop {
       return true;
     }
     return false;
+  };
+
+  /** The stage's own lines on Today's page. */
+  const stageLines = (): Pick<TrackerState, 'signs' | 'goal' | 'pages'> => {
+    const stage = STAGES[state.stage]!;
+    const made = state.stage === 0 ? state.money : earned(state);
+    const met = made >= stage.goal || state.stars > 0;
+    const goal = {
+      text: met
+        ? `${stage.goalMet} (${naira(stage.goal)})`
+        : `${stage.goalLine}: ${naira(made)} of ${naira(stage.goal)}`,
+      done: met,
+    };
+    if (state.stage === 0) {
+      const { found, total } = pagesSoFar(state, d.notebook);
+      const pages = { text: `Baba's notebook: ${found} of ${total} places`, done: found >= total };
+      return { signs: null, goal, pages };
+    }
+    const page = d.notebook.some((p, i) => p.stage === state.stage && state.pages[i]);
+    const delivered = state.best[PARCEL] !== undefined;
+    return {
+      // One line for the two jobs: the signs first, then the parcel.
+      signs:
+        state.signRides < SIGN_RIDES
+          ? { text: `Road signs: ${state.signRides} of ${SIGN_RIDES}`, done: false }
+          : { text: delivered ? 'Parcel delivered' : "Deliver Iya Risi's parcel", done: delivered },
+      goal,
+      pages: { text: page ? "Baba's page found" : "Find Baba's page", done: page },
+    };
   };
 
   const loop: RideLoop = {
@@ -555,12 +795,26 @@ export function createRideLoop(d: RideDeps): RideLoop {
     get route() {
       return route;
     },
+    get guided() {
+      return !signs || guided(signs);
+    },
+    get challenges() {
+      return openChallenges();
+    },
+    get travel() {
+      if (!d.hub || trip || run) return null;
+      if (state.stage >= SIGN_STAGE) return 'place';
+      return state.stageDone ? 'stage' : null;
+    },
+    openTravel() {
+      if (loop.travel) travelCard(true);
+    },
     begin(fresh) {
       if (fresh) {
         state = newGame(pages);
         save();
       }
-      syncNotebook();
+      syncStage();
       if (!state.introDone) {
         d.dialogs.chain(INTRO, () => {
           state.introDone = true;
@@ -571,7 +825,8 @@ export function createRideLoop(d: RideDeps): RideLoop {
             4200,
           );
         });
-      } else
+      } else if (loop.travel) travelCard(false);
+      else
         d.dialogs.toast(
           handling(state.damage).pull > 0
             ? `Welcome back. ${LATI.pulling}`
@@ -604,19 +859,33 @@ export function createRideLoop(d: RideDeps): RideLoop {
             respect(3);
           } else d.dialogs.toast(pick(LINES.chatter, d.rand), '', 3600, trip.pax.name);
         }
-        routeTimer -= dt;
-        if (routeTimer <= 0 || !route) {
-          route = routeFrom(trip.tree, d.roads, d.zone.nodes, player.x, player.y, d.level?.());
-          routeTimer = 0.25;
+        if (signs) {
+          const e = stepSignRide(signs, player.x, player.y);
+          if (e)
+            d.dialogs.toast(
+              STAGE1_LINES[e],
+              e === 'found' ? 'good' : e === 'hint' ? 'bad' : '',
+              4200,
+              trip.pax.name,
+            );
+          if (e && guided(signs)) d.markers.setDestination(d.spots[trip.toSpot]!);
         }
-        d.markers.setArrowTarget(pointAlong(route, 18));
+        if (loop.guided) {
+          routeTimer -= dt;
+          if (routeTimer <= 0 || !route) {
+            route = routeFrom(trip.tree, d.roads, d.zone.nodes, player.x, player.y, d.level?.());
+            routeTimer = 0.25;
+          }
+          d.markers.setArrowTarget(pointAlong(route, 18));
+        }
         if (atSpot(d.spots[trip.toSpot]!, player.x, player.y, speed)) {
           player.v = 0;
           endTrip();
         }
       } else {
         // CORE-4: keep passengers waiting, one of them close by. A new one appears straight after a drop-off.
-        if (refillOffers(offers, d.spots, player, state, [], d.rand).length) syncWaiting();
+        if (refillOffers(offers, d.spots, player, state, learning(player) ? elsewhere : [], d.rand).length)
+          syncWaiting();
         // R5: the maps show the way to the nearest waiting passenger by road (no arrow on the road for this).
         routeTimer -= dt;
         if (routeTimer <= 0) {
@@ -639,9 +908,9 @@ export function createRideLoop(d: RideDeps): RideLoop {
         }
       }
       photoTarget = null;
-      d.zone.notebook.forEach((p, i) => {
-        if (photoTarget === null && !state.pages[i] && Math.hypot(player.x - p.x, player.y - p.y) < PHOTO_M)
-          photoTarget = i;
+      d.notebook.forEach((p, i) => {
+        if (p.stage > state.stage || state.pages[i]) return;
+        if (photoTarget === null && Math.hypot(player.x - p.x, player.y - p.y) < PHOTO_M) photoTarget = i;
       });
     },
     bump(impact) {
@@ -688,22 +957,44 @@ export function createRideLoop(d: RideDeps): RideLoop {
     takePhoto() {
       if (photoTarget === null || d.dialogs.open) return;
       const i = photoTarget;
-      const place = d.zone.notebook[i]!;
+      const place = d.notebook[i]!;
       state.pages[i] = true;
       save();
       syncNotebook();
       d.flash();
-      const found = state.pages.filter(Boolean).length;
+      const same = state.pages.filter((_, k) => d.notebook[k]!.stage === place.stage);
+      const last = place.stage === SIGN_STAGE;
       d.dialogs.show({
         who: CAST.baba,
         text: place.note,
-        note: `Notebook page restored: ${place.name} · ${found} of ${pages}`,
-        buttons: [{ label: 'Keep driving' }],
+        note: `Notebook page restored: ${place.name}${last ? '' : ` · ${same.filter(Boolean).length} of ${same.length}`}`,
+        // Stage 1's page brings over the person Baba helped there.
+        buttons: [
+          last
+            ? { label: 'Next', onClick: () => d.dialogs.chain([STAGE1_LINES.sidi], checkStage) }
+            : { label: 'Keep driving' },
+        ],
       });
     },
     restart() {
-      replace({ ...newGame(pages), introDone: true });
-      d.dialogs.toast('Prologue restarted. Look for passengers with the ₦ sign.');
+      const restarted = () => d.dialogs.toast(STAGES[state.stage]!.restarted);
+      if (state.stage === 0) {
+        state = { ...newGame(pages), introDone: true };
+        goTo(d.home, restarted);
+      } else {
+        const best = { ...state.best };
+        delete best[PARCEL];
+        state = {
+          ...state,
+          money: state.stageFrom,
+          damage: 0,
+          best,
+          pages: state.pages.map((p, i) => p && d.notebook[i]!.stage !== state.stage),
+          signRides: 0,
+          stars: 0,
+        };
+        goTo(d.hub!, restarted);
+      }
     },
     load(next) {
       replace(next);
@@ -714,6 +1005,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
       if (run) {
         ride = {
           kind: 'challenge',
+          title: run.id === PARCEL ? 'Parcel' : 'Challenge',
           dest: run.place.to,
           metres: route?.len ?? run.place.d,
           secondsLeft: run.medals.bronze - run.t,
@@ -724,7 +1016,8 @@ export function createRideLoop(d: RideDeps): RideLoop {
           kind: 'ride',
           pax: trip.pax.name,
           dest: d.spots[trip.toSpot]!.name,
-          metres: route?.len ?? 0,
+          // Found by the signs: Today's page doesn't say how far it is.
+          metres: loop.guided ? (route?.len ?? 0) : null,
           secondsLeft: trip.limit - trip.t,
           comfort: trip.comfort,
         };
@@ -739,10 +1032,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
       }
       return {
         ride,
-        money: state.money,
-        goal: PROLOGUE_GOAL,
-        pagesFound: state.pages.filter(Boolean).length,
-        pagesTotal: pages,
+        ...stageLines(),
         respect: state.respect,
       };
     },

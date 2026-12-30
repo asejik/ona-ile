@@ -4,17 +4,36 @@
  * through (DESIGN.md §2, signature moment 1).
  */
 import { comfortWord } from '../sim/rides';
-import { naira } from '../story/content';
+
+export interface TrackerLine {
+  text: string;
+  done: boolean;
+}
 
 export interface TrackerState {
   ride:
     | { kind: 'find'; nearestM: number | null }
-    | { kind: 'ride'; pax: string; dest: string; metres: number; secondsLeft: number; comfort: number }
-    | { kind: 'challenge'; dest: string; metres: number; secondsLeft: number; countdown: number };
-  money: number;
-  goal: number;
-  pagesFound: number;
-  pagesTotal: number;
+    | {
+        kind: 'ride';
+        pax: string;
+        dest: string;
+        /** Null when the way has to be found by the road signs (Stage 1). */
+        metres: number | null;
+        secondsLeft: number;
+        comfort: number;
+      }
+    | {
+        kind: 'challenge';
+        title: string;
+        dest: string;
+        metres: number;
+        secondsLeft: number;
+        countdown: number;
+      };
+  /** Stage 1's jobs; the money goal; the notebook. */
+  signs: TrackerLine | null;
+  goal: TrackerLine;
+  pages: TrackerLine;
   respect: number;
 }
 
@@ -32,6 +51,7 @@ export function createTracker(root: HTMLElement): Tracker {
     <p class="eyebrow">Today's page</p>
     <ul class="todo">
       <li data-line="ride"><span class="box" aria-hidden="true"></span><span class="text"></span></li>
+      <li data-line="signs" hidden><span class="box" aria-hidden="true"></span><span class="text"></span></li>
       <li data-line="goal"><span class="box" aria-hidden="true"></span><span class="text"></span></li>
       <li data-line="pages"><span class="box" aria-hidden="true"></span><span class="text"></span></li>
     </ul>
@@ -65,28 +85,26 @@ export function createTracker(root: HTMLElement): Tracker {
         // TIME-1: the clock counts down to the bronze time.
         text('ride').textContent =
           s.ride.countdown > 0
-            ? `Challenge: to ${s.ride.dest} · starting in ${Math.ceil(s.ride.countdown)}`
-            : `Challenge: to ${s.ride.dest} · ${Math.round(s.ride.metres)} m · ${time(s.ride.secondsLeft)}`;
+            ? `${s.ride.title}: to ${s.ride.dest} · starting in ${Math.ceil(s.ride.countdown)}`
+            : `${s.ride.title}: to ${s.ride.dest} · ${Math.round(s.ride.metres)} m · ${time(s.ride.secondsLeft)}`;
         line('ride').classList.toggle('urgent', s.ride.countdown === 0 && s.ride.secondsLeft < 15);
         comfort.hidden = true;
       } else {
         const late = s.ride.secondsLeft < 0;
-        text('ride').textContent = `Take ${s.ride.pax} to ${s.ride.dest} · ${Math.round(s.ride.metres)} m · ${
-          late ? 'late' : time(s.ride.secondsLeft)
-        }`;
+        text('ride').textContent = `Take ${s.ride.pax} to ${s.ride.dest} · ${
+          s.ride.metres === null ? 'read the signs' : `${Math.round(s.ride.metres)} m`
+        } · ${late ? 'late' : time(s.ride.secondsLeft)}`;
         line('ride').classList.toggle('urgent', late);
         comfort.hidden = false;
         fill.style.transform = `scaleX(${Math.max(0, Math.min(100, s.ride.comfort)) / 100})`;
         word.textContent = comfortWord(s.ride.comfort);
       }
-      const goalDone = s.money >= s.goal;
-      text('goal').textContent = goalDone
-        ? `Mama's medicine paid (${naira(s.goal)})`
-        : `Mama's medicine: ${naira(s.money)} of ${naira(s.goal)}`;
-      line('goal').classList.toggle('done', goalDone);
-      const pagesDone = s.pagesFound >= s.pagesTotal;
-      text('pages').textContent = `Baba's notebook: ${s.pagesFound} of ${s.pagesTotal} places`;
-      line('pages').classList.toggle('done', pagesDone);
+      for (const k of ['signs', 'goal', 'pages'] as const) {
+        const l = s[k];
+        line(k).hidden = !l;
+        text(k).textContent = l?.text ?? '';
+        line(k).classList.toggle('done', l?.done === true);
+      }
       respect.textContent = `Respect ${s.respect}`;
     },
   };

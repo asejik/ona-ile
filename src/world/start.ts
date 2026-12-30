@@ -1,8 +1,26 @@
 import type { RoadNetwork } from './roads';
+import type { Spot } from './spots';
 import type { Zone } from './zone';
 
+export interface Pose {
+  x: number;
+  y: number;
+  h: number;
+}
+
+/** How far before its first stop the keke starts at a place people know by name (Stage 1): the road is straight. */
+const BEFORE_STOP = 110;
+
+/** Where the keke starts at Geri-Alimi: on the way to its first stop, with the roundabout beyond. Null without it. */
+export function hubStart(zone: Pick<Zone, 'hubs'>, spots: readonly Spot[]): Pose | null {
+  const s = spots.find((q) => q.hub !== undefined && q.hub === zone.hubs[0]?.name);
+  if (!s) return null;
+  const h = s.heading;
+  return { x: s.stopX - Math.cos(h) * BEFORE_STOP, y: s.stopY - Math.sin(h) * BEFORE_STOP, h };
+}
+
 /** Where the player starts: on the road nearest the first spot, facing along it. */
-export function startPose(zone: Zone, roads: RoadNetwork): { x: number; y: number; h: number } {
+export function startPose(zone: Zone, roads: RoadNetwork): Pose {
   const spot = zone.spots[0] ?? { x: 0, y: 0 };
   let best = Infinity;
   let pose = { x: spot.x, y: spot.y, h: 0 };

@@ -211,6 +211,26 @@ a:focus-visible {
   text-overflow: ellipsis;
 }
 
+/* The big direction board ahead (Stage 1), in the street banner's place while it can be read. */
+.road-board {
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  list-style: none;
+}
+
+.road-board li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.road-board svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: currentcolor;
+}
+
 .speed {
   right: max(16px, env(safe-area-inset-right));
   bottom: calc(max(12px, env(safe-area-inset-bottom)) + 96px);

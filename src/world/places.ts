@@ -4,6 +4,7 @@
  * of them, so tools/bake_places.mjs runs this same code at build time and the zone file carries the answer
  * (`Zone.places`). A zone without it (zone 1) finds them at start-up.
  */
+import { approachBoards, type ApproachBoard } from './approach';
 import { placeChallenges, type ChallengeDef, type ChallengePlace } from './challenges';
 import { Obstacles, areaPolygons } from './collision';
 import { Flyovers } from './flyovers';
@@ -41,6 +42,8 @@ export interface Places {
   /** Oga Lati's workshops: the one near the Post Office first. */
   workshops: Spot[];
   challenges: ChallengePlace[];
+  /** The big direction boards on the roads into Geri-Alimi. */
+  boards: ApproachBoard[];
 }
 
 /** The places as the zone file holds them: without the challenges' routes, which are worked out when needed. */
@@ -61,7 +64,7 @@ export function findPlaces(
   const workshops = workshop ? [workshop] : [];
   // TIME-1: challenge boards on kerbs clear of the pickup stops and the workshop.
   const avoid = [...spots, ...workshops];
-  return { spots, workshops, challenges: placeChallenges(zone, roads, defs, avoid, clear) };
+  return { spots, workshops, challenges: placeChallenges(zone, roads, defs, avoid, clear), boards: [] };
 }
 
 /** The places a zone file carries, ready for the game. */
@@ -187,7 +190,8 @@ export async function bakePlaces(
       loaded: (k, area) => solid.addGroup(k, areaPolygons(area)),
       furnish: (k, area, c, r) => {
         const ctx = {
-          zone,
+          // Without the places it may hold already, so they never depend on themselves.
+          zone: { ...zone, places: null },
           roads,
           islands,
           fly,
@@ -219,10 +223,24 @@ export async function bakePlaces(
   const spots = [...rest.spots, ...junctionStops(zone, roads, junctions, { ...rest, challenges }, blocked)];
   const taken = [...spots, ...challenges.flatMap((c) => [c.start, c.finish])];
   const clear = (x: number, y: number) => blocked(x, y, SIGN_CLEAR);
+  const workshops = [
+    ...rest.workshops,
+    ...zone.hubs.map((h) => placeHubWorkshop(zone, roads, h, taken, clear)),
+  ];
+  // Then the challenges between those stops (Stage 1's parcel), clear of all of them.
+  const stops = { ...zone, spots: spots.map((s) => ({ name: s.name, x: s.stopX, y: s.stopY })) };
+  const later = placeChallenges(
+    stops,
+    roads,
+    defs.filter((c) => !challenges.some((p) => p.id === c.id)),
+    [...taken, ...workshops],
+    clear,
+  );
   return {
     spots,
-    workshops: [...rest.workshops, ...zone.hubs.map((h) => placeHubWorkshop(zone, roads, h, taken, clear))],
-    challenges: challenges.map((c) => ({
+    workshops,
+    boards: approachBoards(zone, roads, spots, clear),
+    challenges: [...challenges, ...later].map((c) => ({
       id: c.id,
       from: c.from,
       to: c.to,
