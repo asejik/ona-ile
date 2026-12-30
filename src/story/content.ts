@@ -160,13 +160,15 @@ export const BREAKDOWN = {
   ],
 };
 
-/** Timed challenges in the Prologue (TIME-1). `from` and `to` are spot names in the zone. Save codes keep the
+/** Timed challenges (TIME-1). `from` and `to` are spot names in the zone, or stops in the city. Save codes keep the
  * times in this order: add new ones at the end, and never remove or move one. */
-export const CHALLENGES = [
+export const CHALLENGES: readonly { id: string; from: string; to: string; stage?: number }[] = [
   { id: 'po-sadiku', from: 'Post Office Terminus', to: 'Sadiku Hospital' },
   { id: 'unity-court', from: 'Unity Road Bus Park', to: 'High Court' },
   { id: 'obo-gpo', from: 'Obo Market', to: 'General Post Office' },
-] as const;
+  // Stage 1's parcel, between two stops at Geri-Alimi.
+  { id: 'ga-parcel', from: 'Olohunsogo Road', to: 'Asa Dam Road', stage: 1 },
+];
 
 export const CHALLENGE_LINES = {
   go: 'Go!',
@@ -182,9 +184,6 @@ export const STAGE_DONE: { who: Who; text: string }[] = [
   { who: CAST.mama, text: '₦5,000! Ehen. Maybe the Lagos brain is learning.' },
   { who: CAST.baba, text: 'Well done, my child. Tomorrow I will show you where the old 504 is sleeping.' },
 ];
-
-/** The Prologue's money goal, in naira. */
-export const PROLOGUE_GOAL = 5000;
 
 export function pick<T>(list: readonly T[], rand: () => number = Math.random): T {
   return list[Math.floor(rand() * list.length)]!;

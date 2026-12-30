@@ -69,7 +69,8 @@ describe('zone 1 challenges', () => {
   const places = placeChallenges(zone, roads, CHALLENGES, spots);
 
   it('all three are placed, a sensible drive apart', () => {
-    expect(places.map((p) => p.id)).toEqual(CHALLENGES.map((c) => c.id));
+    // The later stages' are elsewhere in the city (stage1.test.ts).
+    expect(places.map((p) => p.id)).toEqual(CHALLENGES.filter((c) => !c.stage).map((c) => c.id));
     for (const p of places) {
       expect(p.d).toBeGreaterThan(300);
       expect(p.d).toBeLessThan(2000);

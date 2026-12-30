@@ -13,7 +13,9 @@ export interface SettingsDeps {
   /** Called after any change, with the settings already updated. */
   changed(): void;
   game(): GameState;
+  /** How many pages the notebook has, and how many of them a game has found, of those its stages have opened. */
   pageCount: number;
+  pages(state: GameState): { found: number; total: number };
   /** Replaces the game with an imported one. */
   load(state: GameState): void;
   /** Whether motion is reduced now: the player's choice, or the device's when they haven't chosen. */
@@ -106,9 +108,9 @@ export function createSettingsPanel(root: HTMLElement, d: SettingsDeps): Setting
       return;
     }
     pending = state;
-    const places = state.pages.filter(Boolean).length;
+    const { found, total } = d.pages(state);
     q('#importSummary').textContent =
-      `This code has ${naira(state.money)}, ${state.rides} rides and ${places} of ${state.pages.length} notebook places. ` +
+      `This code has ${naira(state.money)}, ${state.rides} rides and ${found} of ${total} notebook places. ` +
       'It replaces the progress on this device.';
     confirm.hidden = false;
     q('#importYes').focus({ preventScroll: true });

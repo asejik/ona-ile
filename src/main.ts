@@ -25,6 +25,7 @@ import { Potholes } from './sim/potholes';
 import { createTraffic, keepTrafficNear, pushOutOfTraffic, stepTraffic, TrafficRing } from './sim/traffic';
 import { createVehicle, KEKE, stepVehicle, type VehicleState } from './sim/vehicle';
 import { CHALLENGES } from './story/content';
+import { STAGES, notebookPlaces, pagesSoFar } from './story/stages';
 import { createWardens, nearestWarden, secondsLeft, stepWardens, wardenRules } from './sim/wardens';
 import { createSound } from './ui/audio';
 import { createCredits } from './ui/credits';
@@ -36,6 +37,7 @@ import { createMinimap, type Minimap } from './ui/minimap';
 import { createSettingsPanel } from './ui/settings';
 import { createSwipe, STEER_GAIN } from './ui/swipe';
 import { stackHud } from './ui/hudlayout';
+import { createRoadBoard } from './ui/roadboard';
 import { createTracker } from './ui/tracker';
 import { Obstacles, areaPolygons, type CollisionResult } from './world/collision';
 import { Flyovers, LevelTracker } from './world/flyovers';
@@ -49,7 +51,8 @@ import { TileStreamer, tileKey, tilesNear } from './world/tiles';
 import { Terrain } from './world/terrain';
 import { WORKSHOP_NAME, nearestWorkshop } from './world/workshop';
 import { findPlaces, readPlaces, STORY_REACH } from './world/places';
-import { startPose } from './world/start';
+import { boardAhead } from './world/approach';
+import { hubStart, startPose } from './world/start';
 import { loadZone, parseArea, tileUrl } from './world/zone';
 import {
   buildBuildings,
@@ -62,6 +65,7 @@ import {
   buildRoadTile,
   roadsByTile,
 } from './render/world';
+import { buildApproachBoards } from './render/approach';
 import { buildSignPosts } from './render/signs';
 import { buildUnderpassTile } from './render/underpass';
 
@@ -107,6 +111,8 @@ interface DebugHandle {
     readonly money: number;
     readonly respect: number;
     readonly pages: boolean[];
+    /** The stage being played, its sign rides and stars, and whether the way is shown (Stage 1). */
+    readonly story: { stage: number; signRides: number; stars: number; guided: boolean };
     /** Keke damage, 0–100 (DMG-1). */
     readonly damage: number;
     /** Oga Lati's workshop stops, for tests. */
@@ -343,7 +349,7 @@ async function boot(): Promise<void> {
       ...buildBuildings(f.area, zone.floorH, f.kiosks, terrain, scene.materials, Infinity),
     );
     yield;
-    objects.push(...buildSignPosts(f.posts, terrain));
+    objects.push(...buildSignPosts(f.posts, terrain), ...buildApproachBoards(f.boards, terrain));
     yield;
     scene.addTile(k, objects, roadLayers);
   }
@@ -406,7 +412,7 @@ async function boot(): Promise<void> {
   const peopleRand = seededRandom(WORLD_SEED + 1);
   const peopleRing = new TrafficRing(zone.nodes, roads, PEOPLE_NEAR, PEOPLE_FAR);
   const people = createPeople(pavement, peopleRing, start, quality.people, peopleRand);
-  const { spots, workshops, challenges } = zone.places
+  const { spots, workshops, challenges, boards } = zone.places
     ? readPlaces(zone.places, roads)
     : findPlaces(zone, roads, CHALLENGES, (x, y, r) => collide(x, y, r).hit);
   // REAL-2: those who stay by one place: the tiles' sellers, people waiting at the stops, and hawkers at the wardens.
@@ -442,8 +448,16 @@ async function boot(): Promise<void> {
   const settingsEl = $('settings');
   const fullMapEl = $('fullmap');
   let started = false;
+  /** Set while the ground at a place the keke was moved to is still loading: what to do once it is there. */
+  let arriving: (() => void) | null = null;
   /** The world stands still on the title screen, while a card is open, and while paused. */
-  const paused = () => !started || dialogs.open || !pauseEl.hidden || !settingsEl.hidden || !fullMapEl.hidden;
+  const paused = () =>
+    !started ||
+    arriving !== null ||
+    dialogs.open ||
+    !pauseEl.hidden ||
+    !settingsEl.hidden ||
+    !fullMapEl.hidden;
 
   const scene = createScene(
     $<HTMLCanvasElement>('gl'),
@@ -466,17 +480,18 @@ async function boot(): Promise<void> {
       return { kind: 'pax', x: s.kerbX, y: s.kerbY, label: `${o.pax.name} at ${s.name}` };
     });
     const t = ride.trip;
-    if (t) {
+    if (t && ride.guided) {
       const s = spots[t.toSpot]!;
       marks.push({ kind: 'drop', x: s.stopX, y: s.stopY, label: s.name });
     }
-    zone.notebook.forEach((n, i) => {
-      if (!ride.state.pages[i]) marks.push({ kind: 'notebook', x: n.x, y: n.y, label: n.name });
+    notebook.forEach((n, i) => {
+      if (n.stage <= ride.state.stage && !ride.state.pages[i])
+        marks.push({ kind: 'notebook', x: n.x, y: n.y, label: n.name });
     });
     // Oga Lati's, held on the minimap's rim once the keke needs him (DMG-4).
     // TIME-1: challenge boards, until a run starts.
     if (!ride.run)
-      for (const c of challenges)
+      for (const c of ride.challenges)
         marks.push({ kind: 'challenge', x: c.start.kerbX, y: c.start.kerbY, label: `${c.from} to ${c.to}` });
     const nearest = nearestWorkshop(workshops, player.x, player.y);
     for (const w of workshops)
@@ -519,13 +534,24 @@ async function boot(): Promise<void> {
   const markers = createMarkers(scene.three, scene.keke, terrain);
   const flashEl = $('flash');
   markers.setWorkshops(workshops);
-  markers.setChallenges(challenges.map((c) => c.start));
 
+  const notebook = notebookPlaces(zone);
   const ride = createRideLoop({
     zone,
+    player,
+    notebook,
+    home: start,
+    hub: hubStart(zone, spots),
+    arrive: (then) => {
+      level.update(player.x, player.y);
+      if (groundReady()) return then();
+      arriving = then;
+      $('hud').hidden = true;
+      $('loading').hidden = false;
+    },
     roads,
     spots,
-    saves: createSaveStore(store, zone.notebook.length),
+    saves: createSaveStore(store, notebook.length),
     dialogs,
     markers,
     sound,
@@ -583,15 +609,23 @@ async function boot(): Promise<void> {
     game: () => ride.state,
     reducedMotion,
     restart: () => location.reload(),
-    pageCount: zone.notebook.length,
+    pageCount: notebook.length,
+    pages: (state) => pagesSoFar(state, notebook),
     load: (state) => {
       ride.load(state);
-      if (state.introDone) {
-        $('startBtn').textContent = 'Continue';
-        $('newBtn').hidden = false;
-      }
+      showProgress();
     },
   });
+
+  /** The title card says how far the story has got. */
+  const showProgress = () => {
+    const { name, area, about } = STAGES[ride.state.stage]!;
+    $('titleStage').textContent = `${name} · ${area}, Ilorin`;
+    $('titleAbout').textContent = about;
+    if (!ride.state.introDone) return;
+    $('startBtn').textContent = 'Continue';
+    $('newBtn').hidden = false;
+  };
 
   // Buildings, kiosks and islands first, then the other vehicles.
   const env = {
@@ -616,8 +650,14 @@ async function boot(): Promise<void> {
       swipe.cancel();
       input.gas = input.brake = input.left = input.right = 0;
       const st = ride.state;
+      const stage = STAGES[st.stage]!;
+      $('pauseName').textContent = `${stage.name} · ${stage.area}`;
+      $('restartBtn').textContent = `Restart ${stage.name.toLowerCase()}`;
+      $('travelBtn').hidden = !ride.travel;
+      $('travelBtn').textContent = ride.travel === 'stage' ? 'Go to Stage 1' : 'Drive from another place';
+      const { found, total } = pagesSoFar(st, notebook);
       $('pauseSummary').textContent =
-        `${st.rides} rides · ${st.pages.filter(Boolean).length} of ${st.pages.length} notebook places · Respect ${st.respect}`;
+        `${st.rides} rides · ${found} of ${total} notebook places · Respect ${st.respect}`;
       $('resumeBtn').focus({ preventScroll: true });
     }
   };
@@ -649,8 +689,11 @@ async function boot(): Promise<void> {
   });
   $('restartBtn').addEventListener('click', () => {
     pauseEl.hidden = true;
-    Object.assign(player, { x: start.x, y: start.y, h: start.h, v: 0 });
     ride.restart();
+  });
+  $('travelBtn').addEventListener('click', () => {
+    pauseEl.hidden = true;
+    ride.openTravel();
   });
   $('photoBtn').addEventListener('click', () => ride.takePhoto());
   window.addEventListener('keydown', (e) => {
@@ -676,21 +719,19 @@ async function boot(): Promise<void> {
     scene.resize();
     ride.begin(fresh);
   };
-  if (ride.state.introDone) {
-    $('startBtn').textContent = 'Continue';
-    $('newBtn').hidden = false;
-  }
+  showProgress();
   $('startBtn').addEventListener('click', () => begin(false));
   $('newBtn').addEventListener('click', () => begin(true));
 
   const speedEl = $('speed');
   const streetEl = $('street');
+  const roadBoard = createRoadBoard($('roadBoard'));
   const wardenEl = $('warden');
   const wardenName = $('wardenName');
   const wardenSig = $('wardenSig');
   const photoBtn = $('photoBtn');
   // ACC-2: at larger text sizes, later elements move down clear of Today's page.
-  const hudStack = [$('tracker'), $('mapBtn'), wardenEl, streetEl];
+  const hudStack = [$('tracker'), $('mapBtn'), wardenEl, streetEl, $('roadBoard'), $('toasts')];
   let last = performance.now();
   let hudTimer = 0;
   let lastBump = 0;
@@ -720,6 +761,13 @@ async function boot(): Promise<void> {
     if (potholesChanged) {
       potholesChanged = false;
       scene.setPotholes(potholes.list);
+    }
+    if (arriving && groundReady()) {
+      const then = arriving;
+      arriving = null;
+      $('loading').hidden = true;
+      $('hud').hidden = false;
+      then();
     }
     // Until the ground under the keke has loaded, the world waits (after a teleport, or a very slow network).
     if (!paused() && groundReady()) {
@@ -786,7 +834,9 @@ async function boot(): Promise<void> {
       dmgEl.setAttribute('aria-valuenow', `${dmg}`);
       const name = roads.roadNameAt(player.x, player.y, level.level);
       streetEl.textContent = name;
-      streetEl.hidden = name === '';
+      const board = level.level ? null : boardAhead(boards, player.x, player.y, player.h);
+      roadBoard(board);
+      streetEl.hidden = name === '' || board !== null;
       window.__ona.road = name;
       const near = nearestWarden(wardens, player.x, player.y);
       wardenEl.hidden = !near || near.dist > 95;
@@ -867,6 +917,10 @@ async function boot(): Promise<void> {
       },
       get pages() {
         return [...ride.state.pages];
+      },
+      get story() {
+        const { stage, signRides, stars } = ride.state;
+        return { stage, signRides, stars, guided: ride.guided };
       },
       get damage() {
         return ride.state.damage;

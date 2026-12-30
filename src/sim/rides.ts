@@ -19,9 +19,18 @@ export interface GameState {
   damage: number;
   /** Best timed-challenge times in seconds, to tenths, by challenge id (TIME-1). */
   best: Record<string, number>;
+  /** The Prologue's goal has been met. */
   stageDone: boolean;
   introDone: boolean;
   bisiDone: boolean;
+  /** The stage being played: 0 is the Prologue (story/stages.ts). */
+  stage: number;
+  /** Money when the stage began: its goal counts what was earned since. */
+  stageFrom: number;
+  /** Stage 1's rides found by the road signs. */
+  signRides: number;
+  /** Stars earned in Stage 1, 0 until it is done. */
+  stars: number;
 }
 
 export function newGame(pageCount: number): GameState {
@@ -35,6 +44,10 @@ export function newGame(pageCount: number): GameState {
     stageDone: false,
     introDone: false,
     bisiDone: false,
+    stage: 0,
+    stageFrom: 0,
+    signRides: 0,
+    stars: 0,
   };
 }
 
@@ -136,6 +149,16 @@ export function refillOffers(
     if (!add(c[Math.floor(rand() * c.length)]!)) break;
   }
   return added;
+}
+
+/** Puts a passenger at a stop, if nobody waits there, so the next one is where this ride ends (Stage 1). */
+export function waitAt(offers: Offer[], spot: number, state: GameState, rand: () => number): void {
+  if (offers.some((o) => o.spot === spot)) return;
+  if (offers.length >= MAX_OFFERS) offers.pop();
+  const pax = PASSENGERS.filter(
+    (p) => !offers.some((o) => o.pax === p) && !(p.special === 'bisi' && state.bisiDone),
+  );
+  offers.unshift({ spot, pax: pax[Math.floor(rand() * pax.length)]!, blocked: false });
 }
 
 export interface Destination {

@@ -42,6 +42,7 @@
           <span id="wardenSig" class="signal"></span>
         </div>
         <div id="street" class="sign" hidden></div>
+        <ul id="roadBoard" class="sign road-board" aria-label="Road sign" hidden></ul>
         <div class="chip speed">
           <span
             id="dmg"
@@ -93,10 +94,10 @@
 
       <div id="title" class="overlay title-overlay" hidden>
         <div class="card" role="dialog" aria-labelledby="titleName">
-          <p class="eyebrow">Prologue · Post Office and Unity Road, Ilorin</p>
+          <p id="titleStage" class="eyebrow">Prologue · Post Office and Unity Road, Ilorin</p>
           <h1 id="titleName" class="title">Ọ̀nà Ilé</h1>
           <p class="subtitle">The Last Delivery</p>
-          <p>
+          <p id="titleAbout">
             Drive Baba's old keke around the real streets of Ilorin. Pick up passengers, respect the traffic
             wardens, find the places in Baba's notebook, and earn ₦5,000 for Mama's pharmacy bill.
           </p>
@@ -130,6 +131,7 @@
             <button id="resumeBtn" class="btn">Resume</button>
             <button id="settingsBtn" class="btn outline">Settings</button>
             <button id="fullMapBtn" class="btn outline">Full map</button>
+            <button id="travelBtn" class="btn outline" hidden></button>
             <button id="restartBtn" class="btn outline">Restart prologue</button>
           </div>
         </div>

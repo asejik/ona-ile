@@ -16,8 +16,9 @@ export interface DialogContent {
   text: string;
   /** Rows for the detail table: [label, value]. A row marked total is bold. */
   rows?: { label: string; value: string; total?: boolean }[];
-  /** Star rating 1–5, shown as icons with the count in words. */
+  /** Star rating, shown as icons with the count in words, out of 5 unless `outOf` says otherwise. */
   stars?: number;
+  outOf?: number;
   note?: string;
   buttons: DialogButton[];
 }
@@ -72,9 +73,10 @@ export function createDialogs(overlay: HTMLElement, toasts: HTMLElement): Dialog
       who.append(face, names);
       card.append(who, el('p', 'say', c.text));
       if (c.stars) {
+        const outOf = c.outOf ?? 5;
         const stars = el('div', 'stars');
-        stars.setAttribute('aria-label', `${c.stars} of 5 stars`);
-        for (let i = 0; i < 5; i++) {
+        stars.setAttribute('aria-label', `${c.stars} of ${outOf} stars`);
+        for (let i = 0; i < outOf; i++) {
           const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
           svg.setAttribute('viewBox', '0 0 24 24');
           svg.setAttribute('aria-hidden', 'true');
@@ -84,7 +86,7 @@ export function createDialogs(overlay: HTMLElement, toasts: HTMLElement): Dialog
           svg.append(path);
           stars.append(svg);
         }
-        stars.append(el('span', 'stars-text', `${c.stars} of 5 stars`));
+        stars.append(el('span', 'stars-text', `${c.stars} of ${outOf} stars`));
         card.append(stars);
       }
       if (c.rows?.length) {

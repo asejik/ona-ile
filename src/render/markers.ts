@@ -18,8 +18,8 @@ export interface Markers {
   setWaiting(list: WaitingPassenger[]): void;
   /** The passenger riding in the keke, or null. */
   setRider(rider: { cloth: string; cap?: string } | null): void;
-  /** Drop-off point, or null when there is no trip. */
-  setDestination(spot: Spot | null): void;
+  /** Drop-off point, or null when there is no trip. `beam`: with the light that shows it from far off. */
+  setDestination(spot: Spot | null, beam?: boolean): void;
   /** Point ~18 m along the route the arrow should face, or null to hide it. */
   setArrowTarget(target: { x: number; y: number } | null): void;
   setNotebook(places: { x: number; y: number; found: boolean }[]): void;
@@ -283,8 +283,9 @@ export function createMarkers(scene: THREE.Scene, keke: THREE.Group, terrain: Te
         keke.add(rider);
       }
     },
-    setDestination(spot) {
-      dest.visible = beacon.visible = spot !== null;
+    setDestination(spot, beam = true) {
+      dest.visible = spot !== null;
+      beacon.visible = spot !== null && beam;
       if (spot) {
         stand(dest, spot.stopX, spot.stopY, 0.09);
         stand(beacon, spot.stopX, spot.stopY, 35);

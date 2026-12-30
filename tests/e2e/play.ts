@@ -31,6 +31,8 @@ export async function startGame(
   // The first frame after Start can hold the page's main thread for seconds with software WebGL (CI).
   await expect.poll(() => page.evaluate(() => window.__ona.game!.started), { timeout: 30_000 }).toBe(true);
   await closeCards(page);
+  // Going on to Stage 1 moves the keke across the city, and the map there may still be loading.
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
   await expect(page.locator('#hud')).toBeVisible();
   // The ride loop runs inside game frames, and the first frames after starting can take seconds with
   // software WebGL (CI). Wait until it has run once: CORE-4 puts a passenger out on the first update.
