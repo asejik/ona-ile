@@ -589,6 +589,8 @@ body.page {
   box-shadow: var(--outline), var(--shadow-panel);
   font-size: var(--text-xs);
   line-height: 1.35;
+  /* Counts the bottom padding when foldPage checks what fits. */
+  overflow: hidden;
 }
 
 .tracker .eyebrow {
@@ -782,6 +784,44 @@ body.page {
   transform: translateX(-50%) translateY(2px);
 }
 
+/* Lines of Today's page that don't fit (see foldPage). */
+.tracker .folded {
+  display: none;
+}
+
+/* The hint while something lies on it (see giveWay). */
+.swipe-hint.waiting {
+  visibility: hidden;
+}
+
+/* A phone held upright (DESIGN §4): Today's page keeps as many lines as leave room, above the Horn button, for
+   the warden chip, the street sign and a four-line message under it. */
+@media (max-width: 700px) and (orientation: portrait) {
+  .tracker {
+    --horn-top: calc(max(12px, env(safe-area-inset-bottom)) + 154px);
+    --warden: 36px;
+    --street: calc(1.6 * var(--text-md) + 8px);
+    --message: calc(4 * 1.35 * var(--text-sm) + 2 * var(--space-2));
+    max-height: calc(
+      100% - max(10px, env(safe-area-inset-top)) - var(--warden) - var(--street) - var(--message) -
+        var(--horn-top) - 3 * var(--space-2)
+    );
+  }
+}
+
+/* A small one has room for one message at a time, and for a low hint: its ring and words side by side. */
+@media (max-width: 700px) and (max-height: 800px) and (orientation: portrait) {
+  .swipe-hint {
+    flex-direction: row;
+  }
+  .swipe-hint .chip {
+    white-space: nowrap;
+  }
+  .toast:not(:last-child) {
+    display: none;
+  }
+}
+
 /* A phone held sideways (DESIGN §4): the street sign between Today's page and the minimap, messages under them,
    and the driving buttons in one row along the bottom, so no panel covers another at any text size. */
 @media (orientation: landscape) and (max-height: 480px) {
@@ -800,9 +840,6 @@ body.page {
     max-height: calc(
       100% - max(10px, env(safe-area-inset-top)) - var(--message) - var(--controls-top) - 2 * var(--space-2)
     );
-  }
-  .tracker .folded {
-    display: none;
   }
 
   .sign {
@@ -827,10 +864,6 @@ body.page {
     padding-left: max(16px, env(safe-area-inset-left));
   }
   .toast:not(:last-child) {
-    display: none;
-  }
-  /* The hint waits for the message to go. */
-  .toasts:not(:empty) ~ .swipe-hint {
     display: none;
   }
 

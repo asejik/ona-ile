@@ -33,8 +33,19 @@ export function stackHud(order: HTMLElement[]): void {
   }
 }
 
+/** Hides `el` while a visible element of `others` lies on it: the first-run hint makes way for the rest. */
+export function giveWay(el: HTMLElement, others: HTMLElement[]): void {
+  const r = el.getBoundingClientRect();
+  const covered = others.some((o) => {
+    const b = o.getBoundingClientRect();
+    // Hidden elements and an empty message list have no height.
+    return b.height > 0 && overlaps(r, b);
+  });
+  el.classList.toggle('waiting', covered);
+}
+
 /**
- * On a phone held sideways the stylesheet limits the height of Today's page (DESIGN §4). Its lines marked
+ * On phones the stylesheet limits the height of Today's page (DESIGN §4). Its lines marked
  * `data-fold` are left out one by one, lowest number first, until the rest fit. Without a limit nothing is.
  */
 export function foldPage(page: HTMLElement): void {
