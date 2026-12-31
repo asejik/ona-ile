@@ -1,26 +1,40 @@
 /** Prologue content, ported from prototype v0.1. */
 
-export interface Who {
+import { LOOKS, type Look, type LookId, type Mood } from './looks';
+
+/** Who a card is from: a person with a portrait, or a notice (a finished stage, a challenge) with a symbol. */
+export type Who = {
   name: string;
   role: string;
-  /** Badge colour until portraits arrive. */
+  /** Behind the portrait or symbol. */
   colour: string;
-  initial: string;
+} & ({ look: Look } | { symbol: string });
+
+/** Something said on a card. The speaker is calm unless `mood` says otherwise. */
+export interface Line {
+  who: Who;
+  text: string;
+  mood?: Mood;
 }
 
 export const CAST = {
   baba: {
     name: 'Baba Ọ̀nà',
     role: 'Your grandfather · "Father of the Road"',
-    colour: '#6B4A2B',
-    initial: 'B',
+    colour: '#C98A3C',
+    look: LOOKS.baba,
   },
-  mama: { name: 'Mama', role: 'Your grandmother', colour: '#9B2F4F', initial: 'M' },
-  lati: { name: 'Oga Lati', role: "Mechanic · Baba's friend for 30 years", colour: '#2F4F6B', initial: 'L' },
+  mama: { name: 'Mama', role: 'Your grandmother', colour: '#9B2F4F', look: LOOKS.mama },
+  lati: {
+    name: 'Oga Lati',
+    role: "Mechanic · Baba's friend for 30 years",
+    colour: '#2F4F6B',
+    look: LOOKS.lati,
+  },
 } satisfies Record<string, Who>;
 
 export interface Passenger {
-  id: string;
+  id: LookId;
   name: string;
   role: string;
   cloth: string;
@@ -57,9 +71,22 @@ export function passengerWho(p: Passenger, i = 0): Who {
     name: p.name,
     role: p.role,
     colour: PASSENGER_COLOURS[i % PASSENGER_COLOURS.length]!,
-    initial: p.name[0]!,
+    look: LOOKS[p.id],
   };
 }
+
+/** A traffic warden, by the name in `WARDEN_CAST`. */
+const WARDEN_LOOKS: Record<string, Look> = {
+  'Officer Biodun': LOOKS.biodun,
+  'Officer Kemi': LOOKS.kemi,
+  'Officer Musa': LOOKS.musa,
+};
+export const wardenWho = (name: string): Who => ({
+  name,
+  role: 'Traffic warden',
+  colour: '#2F7FC1',
+  look: WARDEN_LOOKS[name]!,
+});
 
 export const LINES = {
   pickup: [
@@ -109,17 +136,20 @@ export const LINES = {
   bisi: 'Your Baba carried me to my wedding in 1989 and refused my money. Tell him Bisi greets him.',
 };
 
-export const INTRO: { who: Who; text: string }[] = [
+export const INTRO: Line[] = [
   {
     who: CAST.baba,
+    mood: 'happy',
     text: 'Ayo! You finally came home. Come, the keke is outside. She is old, but she knows Ilorin better than you.',
   },
   {
     who: CAST.mama,
+    mood: 'sad',
     text: "Your Baba's medicine has finished, and the pharmacy will not give us credit again. We need ₦5,000.",
   },
   {
     who: CAST.mama,
+    mood: 'annoyed',
     text: 'You want to drive keke in Ilorin with your Lagos brain? You will learn. Respect the wardens and greet people well.',
   },
   {
@@ -180,9 +210,13 @@ export const CHALLENGE_LINES = {
   broken: 'The keke broke down, so the run is over.',
 };
 
-export const STAGE_DONE: { who: Who; text: string }[] = [
-  { who: CAST.mama, text: '₦5,000! Ehen. Maybe the Lagos brain is learning.' },
-  { who: CAST.baba, text: 'Well done, my child. Tomorrow I will show you where the old 504 is sleeping.' },
+export const STAGE_DONE: Line[] = [
+  { who: CAST.mama, mood: 'happy', text: '₦5,000! Ehen. Maybe the Lagos brain is learning.' },
+  {
+    who: CAST.baba,
+    mood: 'happy',
+    text: 'Well done, my child. Tomorrow I will show you where the old 504 is sleeping.',
+  },
 ];
 
 export function pick<T>(list: readonly T[], rand: () => number = Math.random): T {

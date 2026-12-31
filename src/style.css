@@ -46,6 +46,8 @@
   --map-ground: #c79466;
   --route: #36d07a;
   --minimap: 112px;
+  --portrait: 88px;
+  --portrait-small: 36px;
   --gold-text: #8a6508;
   --success-text: #1f6b45;
   --green-deep: #124a2f;
@@ -718,6 +720,19 @@ body.page {
   animation: pop var(--dur-base) var(--ease-out);
 }
 
+/* A message from a person: their face, then what they say. */
+.toast:has(.portrait) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: left;
+}
+
+.toast .portrait {
+  width: var(--portrait-small);
+  height: var(--portrait-small);
+}
+
 .toast.good {
   box-shadow:
     inset 4px 0 0 var(--success-text),
@@ -811,6 +826,20 @@ body.page {
   margin-bottom: var(--space-2);
 }
 
+.portrait {
+  flex: none;
+  width: var(--portrait);
+  height: var(--portrait);
+}
+
+/* A phone on its side has little height to spare. */
+@media (max-height: 480px) {
+  :root {
+    --portrait: 56px;
+  }
+}
+
+/* A notice's symbol, where a person's portrait would be. */
 .face {
   flex: none;
   width: 56px;
@@ -901,6 +930,25 @@ body.page {
   flex-wrap: wrap;
   gap: var(--space-3);
   margin-top: var(--space-4);
+}
+
+/* A card taller than the screen (a phone on its side, larger text) scrolls, with its buttons always in view. */
+.dialog-card {
+  max-height: 100%;
+  padding-bottom: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dialog-card .btns {
+  position: sticky;
+  /* From edge to edge, just inside the card's outline. */
+  --inside: calc(var(--space-5) - 2px);
+  bottom: 2px;
+  margin: var(--space-1) calc(-1 * var(--inside)) 2px;
+  padding: var(--space-3) var(--inside) var(--inside);
+  background: var(--paper);
+  border-radius: 0 0 calc(var(--radius-card) - 2px) calc(var(--radius-card) - 2px);
 }
 
 .btn.cta {

@@ -5,9 +5,8 @@
  */
 import type { GameState } from '../sim/rides';
 import type { Zone } from '../world/zone';
-import { CAST, STAGE_DONE, type Who } from './content';
-
-type Line = { who: Who; text: string };
+import { CAST, STAGE_DONE, type Line, type Who } from './content';
+import { LOOKS } from './looks';
 
 export interface Stage {
   name: string;
@@ -49,8 +48,12 @@ export const STAGES: readonly Stage[] = [
     about:
       "Learn the city at Geri-Alimi. Find your way by the road signs, deliver Iya Risi's parcel, find a page of Baba's notebook, and earn ₦6,000 for your cousin Kemi's school fees.",
     done: [
-      { who: CAST.mama, text: 'Paid, with a receipt. Even the bursar nearly smiled.' },
-      { who: CAST.baba, text: 'You read the road and it answered you. Now you are learning Ilorin.' },
+      { who: CAST.mama, mood: 'happy', text: 'Paid, with a receipt. Even the bursar nearly smiled.' },
+      {
+        who: CAST.baba,
+        mood: 'happy',
+        text: 'You read the road and it answered you. Now you are learning Ilorin.',
+      },
     ],
     complete: "Kemi's fees are paid and you can find your way by the signs. You can keep driving anywhere.",
     restarted: 'Stage 1 restarted. Pick up the passenger ahead and read the signs.',
@@ -78,19 +81,20 @@ const RISI: Who = {
   name: 'Iya Risi',
   role: 'Provisions shop, Olohunsogo Road',
   colour: '#8A6508',
-  initial: 'R',
+  look: LOOKS.risi,
 };
 const SIDI: Who = {
   name: 'Alhaja Sidi',
   role: 'Akara seller, Geri-Alimi',
   colour: '#2A7F7A',
-  initial: 'S',
+  look: LOOKS.sidi,
 };
 
 export const STAGE1_LINES = {
   opening: [
     {
       who: CAST.mama,
+      mood: 'annoyed',
       text: "Your cousin Kemi's school fees are due. ₦6,000. The bursar has no sense of humour.",
     },
     {
