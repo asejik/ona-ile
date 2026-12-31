@@ -1,15 +1,15 @@
 import { readFileSync } from 'node:fs';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { SkinnedMesh } from 'three';
 import { BONES, buildBaba } from '../../tools/sculpt/baba';
 
-// Baba in 3D (M5): src/render/baba.glb, sculpted by tools/sculpt/baba.ts (`npm run baba`).
-const path = 'src/render/baba.glb';
-const file = readFileSync(path);
+// Baba in 3D (M5): src/render/baba.bin, sculpted by tools/sculpt/baba.ts (`npm run baba`).
+const packed = readFileSync('src/render/baba.bin');
+const file = gunzipSync(packed);
 // The game imports the file by its address; here it is read from the repo.
-vi.mock('../../src/render/baba.glb?url', () => ({ default: 'baba.glb' }));
+vi.mock('../../src/render/baba.bin?url', () => ({ default: 'baba.bin' }));
 const bytes = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength);
 const parse = async () => (await new GLTFLoader().parseAsync(bytes, '')).scene;
 const body = async () => (await parse()).getObjectByName('baba') as SkinnedMesh;
@@ -22,7 +22,7 @@ describe('Baba in 3D', () => {
   it('stays within his budget: 25,000 triangles, 300 kB to download, one mesh', async () => {
     const mesh = await body();
     expect(mesh.geometry.index!.count / 3).toBeLessThanOrEqual(25_000);
-    expect(gzipSync(file).length).toBeLessThanOrEqual(300_000);
+    expect(packed.length).toBeLessThanOrEqual(300_000);
     let meshes = 0;
     (await parse()).traverse((o) => (meshes += 'isMesh' in o ? 1 : 0));
     expect(meshes).toBe(1);

@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { Mood } from '../story/looks';
-import babaUrl from './baba.glb?url';
+import babaUrl from './baba.bin?url';
 import { VERTEX_COLOURS } from './models';
 
 export interface BabaView {
@@ -52,7 +52,11 @@ export function blinkAt(time: number): number {
 }
 
 export async function loadBaba(): Promise<BabaView> {
-  const { scene: object } = await new GLTFLoader().loadAsync(babaUrl);
+  const answer = await fetch(babaUrl);
+  if (!answer.ok || !answer.body) throw new Error(`Baba did not load: ${answer.status}`);
+  // Packed by the tool, because the host sends such files as they are.
+  const file = await new Response(answer.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const { scene: object } = await new GLTFLoader().parseAsync(file, '');
   const mesh = object.getObjectByName('baba') as THREE.SkinnedMesh;
   (mesh.material as THREE.Material).dispose();
   mesh.material = VERTEX_COLOURS;

@@ -83,7 +83,7 @@ the game or this repository. The model carries the building's name, and no logo 
 
 ## Baba in 3D
 
-`src/render/baba.glb` is our own work, sculpted in code (`tools/sculpt/`) after the game's own drawn portrait. No
+`src/render/baba.bin` is our own work, sculpted in code (`tools/sculpt/`) after the game's own drawn portrait. No
 model, scan, photograph or generated picture was used.
 
 ## Heights: Copernicus DEM GLO-30

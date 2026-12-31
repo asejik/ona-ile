@@ -3,6 +3,9 @@
  *
  *   npm run baba
  *
+ * The file is a .glb packed with gzip, which the game unpacks itself: Cloudflare sends .glb files unpacked, three
+ * times the size. It is called .bin because Android's build tools unpack .gz files and rename them.
+ *
  * It runs the TypeScript through Vite's module loader, like tools/bake_places.mjs.
  */
 import { writeFileSync } from 'node:fs';
@@ -23,8 +26,9 @@ const vite = await createServer({
 try {
   const { buildBaba } = await vite.ssrLoadModule('/tools/sculpt/baba.ts');
   const file = buildBaba();
-  writeFileSync(resolve(root, 'src/render/baba.glb'), file);
-  console.log(`src/render/baba.glb: ${file.length} bytes, ${gzipSync(file).length} gzipped`);
+  const packed = gzipSync(file, { level: 9 });
+  writeFileSync(resolve(root, 'src/render/baba.bin'), packed);
+  console.log(`src/render/baba.bin: ${packed.length} bytes, ${file.length} unpacked`);
 } finally {
   await vite.close();
 }

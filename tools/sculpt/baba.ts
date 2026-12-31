@@ -1,6 +1,6 @@
 /**
  * Baba in 3D (M5): sculpted here from soft shapes, after his portrait (src/story/looks.ts). `npm run baba` writes
- * him to src/render/baba.glb; tests/unit/baba.test.ts checks that the file still matches this code. All our own work.
+ * him to src/render/baba.bin; tests/unit/baba.test.ts checks that the file still matches this code. All our own work.
  */
 import { writeGlb, type Bone } from './glb';
 import { facing, hide, skin, thin } from './mesh';
