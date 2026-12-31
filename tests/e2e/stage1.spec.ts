@@ -55,7 +55,7 @@ test('a finished Prologue goes on to Geri-Alimi, where a ride is found by the si
   expect(await story(page)).toEqual({ stage: 1, signRides: 0, stars: 0, guided: true });
   const at = await page.evaluate(() => [window.__ona.player!.x, window.__ona.player!.y]);
   expect(Math.hypot(at[0]! - hub.x, at[1]! - hub.y)).toBeLessThan(250);
-  await expect(line(page, 'goal')).toContainText("Kemi's fees: ₦0 of ₦6,000");
+  await expect(line(page, 'goal')).toContainText("Bola's fees: ₦0 of ₦6,000");
   await expect(line(page, 'signs')).toContainText('Road signs: 0 of 3');
   await expect(line(page, 'pages')).toContainText("Find Baba's page");
 
@@ -152,8 +152,8 @@ test('the parcel, the page and the fees finish the stage with three stars', asyn
   // That was the last of the ₦6,000, so the stage is done: two stars, without the page.
   await card.getByRole('button', { name: 'Keep driving' }).click();
   await expect(card).toContainText('with a receipt');
-  await card.getByRole('button', { name: 'Next' }).click();
-  await card.getByRole('button', { name: 'OK' }).click();
+  await card.getByRole('button', { name: 'Nearly?' }).click();
+  await card.getByRole('button', { name: 'Thank you, Baba' }).click();
   await expect(card).toContainText('Stage 1 complete');
   await expect(card.locator('.stars')).toHaveAttribute('aria-label', '2 of 3 stars');
   await page.screenshot({ path: `test-results/stage1-done-${info.project.name}.png` });
@@ -167,7 +167,8 @@ test('the parcel, the page and the fees finish the stage with three stars', asyn
   await expect(card).toContainText('Notebook page restored: Geri-Alimi');
   await card.getByRole('button', { name: 'Next' }).click();
   await expect(card).toContainText('Alhaja Sidi');
-  await card.getByRole('button', { name: 'OK' }).click();
+  await card.getByRole('button', { name: 'That is Baba' }).click();
+  await card.getByRole('button', { name: 'What friend?' }).click();
   await expect(page.locator('#toasts')).toContainText('3 of 3 stars');
   await closeCards(page);
   expect(await story(page)).toMatchObject({ stage: 1, stars: 3 });
