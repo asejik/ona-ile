@@ -115,6 +115,7 @@ function play(from: Partial<GameState>, data = new Map<string, string>()) {
     home: { x: start.stopX, y: start.stopY, h: 0 },
     hub: hubStart(zone, spots),
     arrive: (then) => then(),
+    opening: () => ({ said: () => {}, end: () => {} }),
     roads,
     spots,
     saves,

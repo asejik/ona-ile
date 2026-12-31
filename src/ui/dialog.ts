@@ -32,8 +32,11 @@ export interface DialogContent {
 export interface Dialogs {
   readonly open: boolean;
   show(content: DialogContent): void;
-  /** A scene: shows cards one after another, all as tall as the tallest, then calls done. Skip goes straight there. */
-  chain(lines: Line[], done?: () => void): void;
+  /**
+   * A scene: shows cards one after another, all as tall as the tallest, then calls done. Skip goes straight there.
+   * `said` hears of each line as its card opens.
+   */
+  chain(lines: Line[], done?: () => void, said?: (line: Line) => void): void;
   /** A short message while driving. One from a person shows their face: happy if it is good, annoyed if it is bad. */
   toast(text: string, kind?: 'good' | 'bad' | '', ms?: number, who?: Who): void;
 }
@@ -173,7 +176,7 @@ export function createDialogs(overlay: HTMLElement, toasts: HTMLElement): Dialog
       return isOpen;
     },
     show: (c) => open(c),
-    chain(lines, done) {
+    chain(lines, done, said) {
       const cards = lines.map((line, i): DialogContent => {
         const last = i === lines.length - 1;
         return {
@@ -202,6 +205,7 @@ export function createDialogs(overlay: HTMLElement, toasts: HTMLElement): Dialog
         const card = cards[i];
         if (!card) return done?.();
         open(card, cards.length > 1 ? tallest() : 0);
+        said?.(lines[i]!);
       };
       next(0);
     },

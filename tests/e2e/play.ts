@@ -13,7 +13,7 @@ export const cityZone = (): Zone =>
  * The game starts at the Low graphics setting unless `graphics` says otherwise: CI draws the 3D game on
  * the CPU, and Low is much quicker. Tests of the performance budget pass 'auto', the real default. A
  * setting the test changes itself is kept across reloads. `path` is the address to load. With `cards: 'leave'`
- * it stops at the first card instead.
+ * it stops at the first card instead. `before` runs once the game is ready, before Start driving is pressed.
  */
 export async function startGame(
   page: Page,
@@ -21,7 +21,13 @@ export async function startGame(
     graphics = 'low',
     path = '/',
     cards = 'read',
-  }: { graphics?: 'low' | 'auto'; path?: string; cards?: 'read' | 'leave' } = {},
+    before,
+  }: {
+    graphics?: 'low' | 'auto';
+    path?: string;
+    cards?: 'read' | 'leave';
+    before?: () => Promise<void>;
+  } = {},
 ): Promise<void> {
   if (graphics === 'low') {
     await page.addInitScript(() => {
@@ -32,6 +38,7 @@ export async function startGame(
   await page.goto(path);
   // The whole city takes a while to set up with software WebGL (CI).
   await page.waitForFunction(() => window.__ona?.ready === true, undefined, { timeout: 120_000 });
+  await before?.();
   await page.locator('#startBtn').click();
   // The first frame after Start can hold the page's main thread for seconds with software WebGL (CI).
   await expect.poll(() => page.evaluate(() => window.__ona.game!.started), { timeout: 30_000 }).toBe(true);

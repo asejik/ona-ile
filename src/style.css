@@ -796,6 +796,16 @@ body.page {
   z-index: 3;
 }
 
+/* A scene with a person in 3D: they stand above the card, or on wide screens beside it. */
+@media (orientation: landscape) {
+  .overlay.scene {
+    justify-content: flex-end;
+  }
+  .overlay.scene .card {
+    width: min(560px, 60%);
+  }
+}
+
 .title-overlay {
   align-items: center;
   background: linear-gradient(180deg, rgba(230, 207, 168, 0.25), rgba(230, 207, 168, 0.85) 55%);

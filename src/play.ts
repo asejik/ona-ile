@@ -69,6 +69,7 @@ import {
   PASSENGERS,
   naira,
   passengerWho,
+  type Line,
   pick,
   type Passenger,
   wardenWho,
@@ -159,6 +160,8 @@ export interface RideDeps {
   hub: Pose | null;
   /** Waits until the map around the keke has loaded, after it was moved, then calls `then`. */
   arrive: (then: () => void) => void;
+  /** Sets the opening scene with Baba beside the keke (M5). */
+  opening: () => { said(line: Line): void; end(): void };
   roads: RoadNetwork;
   spots: Spot[];
   saves: SaveStore;
@@ -835,15 +838,21 @@ export function createRideLoop(d: RideDeps): RideLoop {
       }
       syncStage();
       if (!state.introDone) {
-        d.dialogs.chain(INTRO, () => {
-          state.introDone = true;
-          save();
-          d.dialogs.toast(
-            'Passengers wait at the roadside under a ₦ sign. Stop beside them to pick them up.',
-            '',
-            4200,
-          );
-        });
+        const scene = d.opening();
+        d.dialogs.chain(
+          INTRO,
+          () => {
+            scene.end();
+            state.introDone = true;
+            save();
+            d.dialogs.toast(
+              'Passengers wait at the roadside under a ₦ sign. Stop beside them to pick them up.',
+              '',
+              4200,
+            );
+          },
+          scene.said,
+        );
       } else if (loop.travel) travelCard(false);
       else
         d.dialogs.toast(
