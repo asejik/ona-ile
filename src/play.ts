@@ -68,6 +68,7 @@ import {
   passengerWho,
   pick,
   type Passenger,
+  wardenWho,
   type Who,
 } from './story/content';
 import {
@@ -306,10 +307,10 @@ export function createRideLoop(d: RideDeps): RideLoop {
           kind: 'outline',
           onClick: () => {
             if (d.rand() < haggleChance(state.respect)) {
-              d.dialogs.toast(pick(LINES.haggleYes, d.rand), 'good', 2600, o.pax.name);
+              d.dialogs.toast(pick(LINES.haggleYes, d.rand), 'good', 2600, who(o.pax));
               begin(o, dest, ask, bySign);
             } else {
-              d.dialogs.toast(pick(LINES.haggleNo, d.rand), 'bad', 2600, o.pax.name);
+              d.dialogs.toast(pick(LINES.haggleNo, d.rand), 'bad', 2600, who(o.pax));
               respect(-1);
               removeOffer(o);
               save();
@@ -374,6 +375,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
             : LINES.okEnd[0]!;
     d.dialogs.show({
       who: who(t.pax),
+      mood: r.mood === 'good' ? 'happy' : r.mood === 'ok' ? 'calm' : 'annoyed',
       text: line,
       stars: r.stars,
       ...(note ? { note } : {}),
@@ -416,7 +418,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
           name: `${stage.name} complete`,
           role: stage.area,
           colour: '#1F6B45',
-          initial: '★',
+          symbol: '★',
         },
         text: stage.complete,
         ...(last
@@ -491,7 +493,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
         name: next ? 'The next morning' : 'Where to?',
         role: next ? 'Stage 1 · Geri-Alimi' : STAGES[state.stage]!.name,
         colour: '#1F6B45',
-        initial: next ? '★' : '?',
+        symbol: next ? '★' : '?',
       },
       text: next
         ? "Mama's medicine is paid for. Now it is time to learn the city, at Geri-Alimi."
@@ -532,7 +534,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
       state.damage = q.after;
       save();
       if (q.cost > 0) d.sound.coin();
-      d.dialogs.toast(line, 'good', 3600, CAST.lati.name);
+      d.dialogs.toast(line, 'good', 3600, CAST.lati);
     };
     const buttons: DialogButton[] = [];
     let text = pick(band, d.rand);
@@ -545,6 +547,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
     if (!broken) buttons.push({ label: 'Not now', kind: 'outline' });
     d.dialogs.show({
       who: CAST.lati,
+      mood: band === LATI.heavy ? 'sad' : band === LATI.medium ? 'annoyed' : 'calm',
       text,
       rows: [
         { label: 'Damage', value: `${Math.round(dmg)}%` },
@@ -571,7 +574,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
       d.markers.setDestination(null);
       d.markers.setArrowTarget(null);
       respect(-2);
-      d.dialogs.toast(pick(BREAKDOWN.pax, d.rand), 'bad', 3600, t.pax.name);
+      d.dialogs.toast(pick(BREAKDOWN.pax, d.rand), 'bad', 3600, who(t.pax));
     }
     const fee = Math.min(TOW_FEE, state.money);
     save();
@@ -601,7 +604,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
           name: 'Timed challenge',
           role: `${p.from} to ${p.to}`,
           colour: '#8A6508',
-          initial: '⏱',
+          symbol: '⏱',
         };
   const medalRows = (p: ChallengePlace) => {
     const m = medalTimes(p.d);
@@ -673,6 +676,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
     d.sound.coin();
     d.dialogs.show({
       who: challengeWho(p),
+      mood: 'happy',
       text:
         p.id === PARCEL
           ? STAGE1_LINES.risi.delivered
@@ -696,6 +700,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
     endRun();
     d.dialogs.show({
       who: challengeWho(p),
+      mood: 'sad',
       text: p.id === PARCEL ? STAGE1_LINES.risi.late : CHALLENGE_LINES.timeup,
       rows: medalRows(p),
       buttons: afterRun(p, player),
@@ -854,10 +859,10 @@ export function createRideLoop(d: RideDeps): RideLoop {
       } else if (trip) {
         if (stepTrip(trip, dt, onRoad, speed, d.rand)) {
           if (trip.pax.special === 'bisi' && trip.chatted === 1 && !state.bisiDone) {
-            d.dialogs.toast(LINES.bisi, 'good', 5200, 'Mama Bisi');
+            d.dialogs.toast(LINES.bisi, 'good', 5200, who(trip.pax));
             state.bisiDone = true;
             respect(3);
-          } else d.dialogs.toast(pick(LINES.chatter, d.rand), '', 3600, trip.pax.name);
+          } else d.dialogs.toast(pick(LINES.chatter, d.rand), '', 3600, who(trip.pax));
         }
         if (signs) {
           const e = stepSignRide(signs, player.x, player.y);
@@ -866,7 +871,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
               STAGE1_LINES[e],
               e === 'found' ? 'good' : e === 'hint' ? 'bad' : '',
               4200,
-              trip.pax.name,
+              who(trip.pax),
             );
           if (e && guided(signs)) d.markers.setDestination(d.spots[trip.toSpot]!);
         }
@@ -916,7 +921,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
     bump(impact) {
       damage(impactDamage(impact));
       if (trip && bumpComfort(trip, impact))
-        d.dialogs.toast(pick(LINES.bump, d.rand), 'bad', 2200, trip.pax.name);
+        d.dialogs.toast(pick(LINES.bump, d.rand), 'bad', 2200, who(trip.pax));
     },
     kerb(speed) {
       damage(kerbDamage(speed));
@@ -924,7 +929,7 @@ export function createRideLoop(d: RideDeps): RideLoop {
     pothole(hit) {
       damage(hit.wear);
       if (trip && bumpComfort(trip, hit.jolt))
-        d.dialogs.toast(pick(hit.bump ? LINES.speedBump : LINES.pothole, d.rand), 'bad', 2200, trip.pax.name);
+        d.dialogs.toast(pick(hit.bump ? LINES.speedBump : LINES.pothole, d.rand), 'bad', 2200, who(trip.pax));
     },
     honk(player) {
       d.sound.horn();
@@ -942,14 +947,14 @@ export function createRideLoop(d: RideDeps): RideLoop {
             `${w.lines.fine} Fine ${naira(fine)} · Respect ${FINE_RESPECT}`,
             'bad',
             3600,
-            w.name,
+            wardenWho(w.name),
           );
         } else if (e.kind === 'praise') {
           respect(PRAISE_RESPECT);
-          d.dialogs.toast(`${w.lines.nod} Respect +${PRAISE_RESPECT}`, 'good', 3000, w.name);
+          d.dialogs.toast(`${w.lines.nod} Respect +${PRAISE_RESPECT}`, 'good', 3000, wardenWho(w.name));
         } else {
           respect(HONK_RESPECT);
-          d.dialogs.toast(`${w.lines.honk} Respect ${HONK_RESPECT}`, 'bad', 2600, w.name);
+          d.dialogs.toast(`${w.lines.honk} Respect ${HONK_RESPECT}`, 'bad', 2600, wardenWho(w.name));
         }
       }
       if (events.length) save();

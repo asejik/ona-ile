@@ -2,7 +2,9 @@
  * The notebook-page dialogue card (DESIGN.md §6) and toasts.
  * Opening a card moves focus to its first button and keeps it inside; closing returns it (A-10).
  */
-import type { Who } from '../story/content';
+import type { Line, Who } from '../story/content';
+import type { Mood } from '../story/looks';
+import { portrait } from './portrait';
 
 export interface DialogButton {
   label: string;
@@ -13,6 +15,8 @@ export interface DialogButton {
 
 export interface DialogContent {
   who: Who;
+  /** How the speaker's portrait looks: calm unless said otherwise. */
+  mood?: Mood;
   text: string;
   /** Rows for the detail table: [label, value]. A row marked total is bold. */
   rows?: { label: string; value: string; total?: boolean }[];
@@ -27,9 +31,12 @@ export interface Dialogs {
   readonly open: boolean;
   show(content: DialogContent): void;
   /** Shows cards one after another, then calls done. */
-  chain(lines: { who: Who; text: string }[], done?: () => void): void;
-  toast(text: string, kind?: 'good' | 'bad' | '', ms?: number, who?: string): void;
+  chain(lines: Line[], done?: () => void): void;
+  /** A short message while driving. One from a person shows their face: happy if it is good, annoyed if it is bad. */
+  toast(text: string, kind?: 'good' | 'bad' | '', ms?: number, who?: Who): void;
 }
+
+const TOAST_MOODS: Record<'good' | 'bad' | '', Mood> = { good: 'happy', bad: 'annoyed', '': 'calm' };
 
 const STAR_PATH = 'M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z';
 
@@ -42,6 +49,19 @@ export function createDialogs(overlay: HTMLElement, toasts: HTMLElement): Dialog
     if (cls) e.className = cls;
     if (text !== undefined) e.textContent = text;
     return e;
+  };
+
+  /** The speaker's portrait, or a notice's symbol. The name beside it is what screen readers get. */
+  const face = (who: Who, mood: Mood = 'calm') => {
+    if ('look' in who) {
+      const drawn = portrait(who.look, mood, who.colour);
+      drawn.setAttribute('class', 'portrait');
+      return drawn;
+    }
+    const symbol = el('div', 'face', who.symbol);
+    symbol.style.background = who.colour;
+    symbol.setAttribute('aria-hidden', 'true');
+    return symbol;
   };
 
   const close = () => {
@@ -63,14 +83,11 @@ export function createDialogs(overlay: HTMLElement, toasts: HTMLElement): Dialog
       card.setAttribute('aria-modal', 'true');
       card.setAttribute('aria-labelledby', 'dlgName');
       const who = el('div', 'who');
-      const face = el('div', 'face', c.who.initial);
-      face.style.background = c.who.colour;
-      face.setAttribute('aria-hidden', 'true');
       const names = el('div');
       const nm = el('div', 'nm', c.who.name);
       nm.id = 'dlgName';
       names.append(nm, el('div', 'rl', c.who.role));
-      who.append(face, names);
+      who.append(face(c.who, c.mood), names);
       card.append(who, el('p', 'say', c.text));
       if (c.stars) {
         const outOf = c.outOf ?? 5;
@@ -135,6 +152,7 @@ export function createDialogs(overlay: HTMLElement, toasts: HTMLElement): Dialog
         api.show({
           who: line.who,
           text: line.text,
+          ...(line.mood ? { mood: line.mood } : {}),
           buttons: [{ label: i < lines.length - 1 ? 'Next' : 'OK', onClick: () => next(i + 1) }],
         });
       };
@@ -143,8 +161,13 @@ export function createDialogs(overlay: HTMLElement, toasts: HTMLElement): Dialog
     toast(text, kind = '', ms = 2600, who) {
       while (toasts.children.length >= 2) toasts.firstChild?.remove();
       const t = el('div', `toast ${kind}`);
-      if (who) t.append(el('b', '', `${who}: `));
-      t.append(document.createTextNode(text));
+      const words = el('div');
+      if (who) {
+        t.append(face(who, TOAST_MOODS[kind]));
+        words.append(el('b', '', `${who.name}: `));
+      }
+      words.append(document.createTextNode(text));
+      t.append(words);
       toasts.append(t);
       setTimeout(() => t.remove(), ms);
     },
