@@ -95,3 +95,13 @@ test('the Android app (origin https://localhost) may read config.json, and nothi
   // The only cross-origin grant in the file is for config.json.
   expect(file.match(/Access-Control-Allow-Origin/g)).toHaveLength(1);
 });
+
+test('the site has its own not-found page, so a missing file is never answered with the game page', async ({
+  page,
+}) => {
+  // Without a top-level 404.html, Cloudflare Pages answers a missing script with index.html (200), and the
+  // /assets/* rule then keeps that for a year: the game stops starting (2026-12-31).
+  const text = await (await page.request.get('/404.html')).text();
+  expect(text).toContain("We can't find that page");
+  expect(text).not.toContain('<script');
+});
