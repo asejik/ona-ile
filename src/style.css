@@ -782,6 +782,71 @@ body.page {
   transform: translateX(-50%) translateY(2px);
 }
 
+/* A phone held sideways (DESIGN §4): the street sign between Today's page and the minimap, messages under them,
+   and the driving buttons in one row along the bottom, so no panel covers another at any text size. */
+@media (orientation: landscape) and (max-height: 480px) {
+  :root {
+    --minimap: 112px;
+    --page-width: 230px;
+    /* From the bottom of the screen to the top of the driving buttons. */
+    --controls-top: calc(max(12px, env(safe-area-inset-bottom)) + 94px);
+    /* The tallest usual message: three lines. */
+    --message: calc(3 * 1.35 * var(--text-sm) + 2 * var(--space-2));
+  }
+
+  /* As many lines as leave room for a message above the buttons (see foldPage). */
+  .tracker {
+    width: var(--page-width);
+    max-height: calc(
+      100% - max(10px, env(safe-area-inset-top)) - var(--message) - var(--controls-top) - 2 * var(--space-2)
+    );
+  }
+  .tracker .folded {
+    display: none;
+  }
+
+  .sign {
+    left: calc(max(16px, env(safe-area-inset-left)) + var(--page-width) + var(--space-2));
+    right: calc(max(16px, env(safe-area-inset-right)) + var(--minimap) + var(--space-2));
+    width: fit-content;
+    max-width: none;
+    margin-inline: auto;
+    padding-inline: var(--space-2);
+    transform: none;
+    white-space: normal;
+    text-align: center;
+  }
+  .road-board {
+    text-align: left;
+  }
+
+  /* Clear of the damage and speed chip, one message at a time. */
+  .toasts {
+    right: calc(max(16px, env(safe-area-inset-right)) + 190px);
+    padding-right: 0;
+    padding-left: max(16px, env(safe-area-inset-left));
+  }
+  .toast:not(:last-child) {
+    display: none;
+  }
+  /* The hint waits for the message to go. */
+  .toasts:not(:empty) ~ .swipe-hint {
+    display: none;
+  }
+
+  .cluster.left {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  /* In the gap between the driving buttons: 200px of them on the left, 140px on the right. */
+  .context-btn {
+    left: calc(50% + 30px);
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 38px);
+    padding-inline: var(--space-3);
+  }
+}
+
 /* Cards: dialogue at the bottom on phones, title and pause centred. */
 .overlay {
   position: absolute;
