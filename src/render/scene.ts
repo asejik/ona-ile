@@ -6,7 +6,9 @@ import type { SpeedBump } from '../sim/bumps';
 import type { Pole } from '../world/poles';
 import type { Stall } from '../world/roadside';
 import type { Warden } from '../sim/wardens';
+import type { Frame } from '../story/opening';
 import type { Tree } from '../world/props';
+import type { Pose } from '../world/start';
 import type { Terrain } from '../world/terrain';
 import { UNDER_DECK } from '../world/underpass';
 import type { Zone, ZonePothole } from '../world/zone';
@@ -34,6 +36,24 @@ import {
 } from './world';
 
 const HAZE = '#E6CFA8';
+/** Half the width of the ground the sun casts shadows on, and how far shadows are kept off the walls that cast them. */
+const SHADOWS = { reach: 46, bias: 0.5 };
+/** A close-up's own: a small, sharp patch around the person, so a cap shades a face. */
+const CLOSE_SHADOWS = { reach: 13, bias: 0.02 };
+/** A close-up's angle of view (narrow, so a face keeps its shape), and where the camera looks: at his chin. */
+const CLOSE_FOV = 30;
+const CLOSE_LOOK = 1.27;
+const CLOSE_EYE = 1.42;
+/** It starts this much further away and moves in over these seconds. */
+const PUSH_IN = { from: 1.3, seconds: 3 };
+
+/** A scene with a person in it (M5): the keke is drawn at `keke`, and the camera looks `at` the person's face. */
+export interface CloseUp {
+  keke: Pose;
+  at: Pose;
+  /** Where on the screen the person goes. Read each frame. */
+  frame: () => Frame;
+}
 
 export interface SceneWorld {
   wardens: Warden[];
@@ -61,6 +81,8 @@ export interface GameScene {
   /** `level`: 1 when the keke is up on a flyover's deck (R3b). */
   render(player: VehicleState, dt: number, level?: number): void;
   resize(): void;
+  /** Moves the camera to a scene with a person in it, or back behind the keke with null. Both are cuts. */
+  closeUp(scene: CloseUp | null): void;
   /** Shakes the camera after a collision (skipped when reduced motion is on). */
   bump(impact: number): void;
   /** Draw calls and triangles in the last frame (for the performance budget). */
@@ -137,11 +159,17 @@ export function createScene(
   scene.add(new THREE.HemisphereLight('#FFF1D8', '#8D5A3B', 1.4));
   const sun = new THREE.DirectionalLight('#FFE0AD', 2.3);
   sun.castShadow = true;
-  Object.assign(sun.shadow.camera, { left: -46, right: 46, top: 46, bottom: -46, near: 1, far: 260 });
+  sun.shadow.camera.near = 1;
+  sun.shadow.camera.far = 260;
   const shadowSize = opts.detail.shadowMap;
   sun.shadow.mapSize.set(shadowSize, shadowSize);
   sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.5;
+  const castShadows = ({ reach, bias }: typeof SHADOWS) => {
+    Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach });
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.normalBias = bias;
+  };
+  castShadows(SHADOWS);
   scene.add(sun, sun.target);
 
   const terrain = world.terrain;
@@ -198,6 +226,22 @@ export function createScene(
     return top;
   };
 
+  let close: CloseUp | null = null;
+  let closeFor = 0;
+  /** The close-up's camera: level with the person's face, as far off as makes them fit their part of the screen. */
+  const placeClose = ({ at, frame }: CloseUp) => {
+    const [w, h] = [canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight];
+    const f = frame();
+    const left = opts.reducedMotion() ? 0 : Math.max(0, 1 - closeFor / PUSH_IN.seconds) ** 3;
+    const far = h / (2 * Math.tan((CLOSE_FOV * Math.PI) / 360) * f.scale);
+    const dist = far * (1 + (PUSH_IN.from - 1) * left);
+    const foot = ground(at.x, at.y);
+    const [x, y] = [at.x + Math.cos(at.h) * dist, at.y + Math.sin(at.h) * dist];
+    camera.position.set(x, Math.max(foot + CLOSE_EYE, ground(x, y) + 0.6), -y);
+    camera.lookAt(at.x, foot + CLOSE_LOOK, -at.y);
+    camera.setViewOffset(w, h, w / 2 - f.x, h / 2 - f.y, w, h);
+  };
+
   let camYaw: number | null = null;
   let shake = 0;
   let time = 0;
@@ -235,14 +279,30 @@ export function createScene(
       const h = canvas.clientHeight || window.innerHeight;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
-      camera.fov = w < h ? 70 : 60;
+      camera.fov = close ? CLOSE_FOV : w < h ? 70 : 60;
       camera.updateProjectionMatrix();
+    },
+    closeUp(next) {
+      close = next;
+      closeFor = 0;
+      // Whoever the scene is with looks at Ayo, who sees it through the camera.
+      ayo.visible = !next;
+      castShadows(next ? CLOSE_SHADOWS : SHADOWS);
+      if (!next) {
+        // Back behind the keke at once: `render` starts afresh from an unset camera.
+        camera.clearViewOffset();
+        camera.position.set(0, 0, 0);
+        camYaw = null;
+      }
+      api.resize();
     },
     bump(impact) {
       if (!opts.reducedMotion()) shake = Math.min(0.5, impact * 0.07);
     },
-    render(p, dt, level = 0) {
+    render(player, dt, level = 0) {
       time += dt;
+      closeFor += dt;
+      const p = close ? { ...player, ...close.keke } : player;
       const gy = terrain.heightAt(p.x, p.y, level) + (level ? 0 : world.bumpAt(p.x, p.y));
       keke.position.set(p.x, gy, -p.y);
       keke.rotation.y = p.h;
@@ -293,6 +353,7 @@ export function createScene(
       const lx = p.x + Math.cos(p.h) * 4;
       const ly = p.y + Math.sin(p.h) * 4;
       camera.lookAt(lx, terrain.heightAt(lx, ly, level) + 1.3, -ly);
+      if (close) placeClose(close);
 
       sight.from(camera);
       traffic.update();

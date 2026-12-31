@@ -1,7 +1,7 @@
 import './fonts.css';
 import './style.css';
 import type { Object3D } from 'three';
-import { createRideLoop } from './play';
+import { createRideLoop, type RideDeps } from './play';
 import { loadConfig } from './platform/config';
 import { crashReportsAllowed, loadConsent } from './platform/consent';
 import { reportError, startCrashReporting } from './platform/crash';
@@ -18,13 +18,15 @@ import {
 import { createHawkers, createWaiting, standAt, stepHawkers } from './sim/standing';
 import { QUALITY, effectiveQuality, loadSettings, saveSettings } from './platform/settings';
 import { browserStore } from './platform/storage';
+import type { BabaView } from './render/baba';
 import { createMarkers } from './render/markers';
 import { createScene, type GameScene } from './render/scene';
 import { bumpHit, placeBumps, SpeedBumps } from './sim/bumps';
 import { Potholes } from './sim/potholes';
 import { createTraffic, keepTrafficNear, pushOutOfTraffic, stepTraffic, TrafficRing } from './sim/traffic';
 import { createVehicle, KEKE, stepVehicle, type VehicleState } from './sim/vehicle';
-import { CHALLENGES } from './story/content';
+import { CAST, CHALLENGES, type Line } from './story/content';
+import { VIEW_M, frameBeside, openingPlace } from './story/opening';
 import { STAGES, notebookPlaces, pagesSoFar } from './story/stages';
 import { createWardens, nearestWarden, secondsLeft, stepWardens, wardenRules } from './sim/wardens';
 import { createSound } from './ui/audio';
@@ -86,6 +88,8 @@ interface DebugHandle {
   bumps?: readonly { x: number; y: number; h: number; hw: number }[];
   /** Sellers, people waiting and hawkers in sight (REAL-2), for tests. */
   standing?: { x: number; y: number; load: boolean }[];
+  /** Where Baba stands while the opening plays (M5), or null, for tests. */
+  baba?: { x: number; y: number } | null;
   /** People on foot (REAL-2), for tests. */
   people?: { x: number; y: number; crossing: boolean }[];
   cars?: [number, number][];
@@ -160,6 +164,9 @@ function streamRadii(fogFar: number) {
 /** Metres from the keke at which people on foot come in (a few pixels tall, in the haze), and are let go. */
 const PEOPLE_NEAR = 170;
 const PEOPLE_FAR = 290;
+
+/** The longest the opening waits for Baba to load. */
+const BABA_WAIT_MS = 1500;
 
 /** Fixed seed: kiosks, trees and traffic are the same on every device and every visit. */
 const WORLD_SEED = 20261113;
@@ -535,6 +542,67 @@ async function boot(): Promise<void> {
   const flashEl = $('flash');
   markers.setWorkshops(workshops);
 
+  // M5: Baba in 3D, for the opening. Loaded behind the title screen; if he can't be, the scene plays without him.
+  let baba: BabaView | null = null;
+  /** ... and while it plays. */
+  let inScene: BabaView | null = null;
+  let fetching: Promise<void> | null = null;
+  const fetchBaba = () =>
+    (fetching ??= import('./render/baba')
+      .then(async ({ loadBaba }) => {
+        baba = await loadBaba();
+      })
+      .catch(() => {
+        fetching = null;
+      }));
+  const opening: RideDeps['opening'] = () => {
+    const view = baba;
+    const near = [...people, ...standingAround(start.x, start.y), ...npcs, ...wardens];
+    const place =
+      view &&
+      openingPlace(
+        start,
+        roads.segments[roads.nearest(start.x, start.y).seg]!.hw,
+        (x, y, r) => !collide(x, y, r).hit && near.every((o) => Math.hypot(o.x - x, o.y - y) > r + 0.6),
+        (x, y, r) => !solid.collide(x, y, r).hit,
+        window.innerWidth > window.innerHeight ? VIEW_M.wide : VIEW_M.upright,
+      );
+    if (!view || !place) return { said: () => {}, end: () => {} };
+    const { baba: at } = place;
+    view.object.position.set(at.x, terrain.heightAt(at.x, at.y), -at.y);
+    // He is sculpted facing the camera's side (+z), which is `h` = -90 degrees on the map.
+    view.object.rotation.y = at.h + Math.PI / 2;
+    scene.three.add(view.object);
+    const overlay = $('dialog');
+    overlay.classList.add('scene');
+    $('hud').hidden = true;
+    scene.closeUp({
+      keke: place.keke,
+      at,
+      frame: () =>
+        frameBeside(
+          overlay.querySelector('.card')?.getBoundingClientRect() ?? null,
+          window.innerWidth,
+          window.innerHeight,
+        ),
+    });
+    inScene = view;
+    const said = (line: Line) => {
+      const his = line.who === CAST.baba;
+      view.feel(his ? (line.mood ?? 'calm') : 'calm');
+      if (his) view.nod();
+    };
+    const end = () => {
+      inScene = baba = fetching = null;
+      scene.three.remove(view.object);
+      view.dispose();
+      overlay.classList.remove('scene');
+      $('hud').hidden = false;
+      scene.closeUp(null);
+    };
+    return { said, end };
+  };
+
   const notebook = notebookPlaces(zone);
   const ride = createRideLoop({
     zone,
@@ -549,6 +617,7 @@ async function boot(): Promise<void> {
       $('hud').hidden = true;
       $('loading').hidden = false;
     },
+    opening,
     roads,
     spots,
     saves: createSaveStore(store, notebook.length),
@@ -711,8 +780,14 @@ async function boot(): Promise<void> {
     if (document.hidden) setPaused(true);
   });
 
-  const begin = (fresh: boolean) => {
+  let starting = false;
+  const begin = async (fresh: boolean) => {
+    if (starting) return;
+    starting = true;
     sound.unlock();
+    // Baba is usually here by now; a slow network gets a moment more, and then the opening goes on without him.
+    if (fresh || !ride.state.introDone)
+      await Promise.race([fetchBaba(), new Promise((r) => setTimeout(r, BABA_WAIT_MS))]);
     titleEl.hidden = true;
     $('hud').hidden = false;
     started = true;
@@ -720,8 +795,9 @@ async function boot(): Promise<void> {
     ride.begin(fresh);
   };
   showProgress();
-  $('startBtn').addEventListener('click', () => begin(false));
-  $('newBtn').addEventListener('click', () => begin(true));
+  if (!ride.state.introDone) void fetchBaba();
+  $('startBtn').addEventListener('click', () => void begin(false));
+  $('newBtn').addEventListener('click', () => void begin(true));
 
   const speedEl = $('speed');
   const streetEl = $('street');
@@ -821,6 +897,7 @@ async function boot(): Promise<void> {
     const still = paused();
     sound.engine(still ? 0 : Math.abs(player.v), still ? 0 : input.gas - input.brake);
     markers.update(player, time, level.level);
+    inScene?.update(dt, reducedMotion());
     scene.render(player, dt, level.level);
     minimap.draw(player, wardens, dt, liveMarks(), ride.route?.pts);
     hudTimer -= realDt;
@@ -869,6 +946,10 @@ async function boot(): Promise<void> {
   Object.defineProperty(window.__ona, 'people', {
     configurable: true,
     get: () => people.map((p) => ({ x: p.x, y: p.y, crossing: isCrossing(p) })),
+  });
+  Object.defineProperty(window.__ona, 'baba', {
+    configurable: true,
+    get: () => inScene && { x: inScene.object.position.x, y: -inScene.object.position.z },
   });
   // M5d: the speed bumps, for tests.
   Object.defineProperty(window.__ona, 'bumps', { configurable: true, get: () => bumps.list });

@@ -149,7 +149,7 @@ export const INTRO: Line[] = [
   },
   {
     who: CAST.baba,
-    text: 'The keke is outside. She is old, but she knows Ilorin better than you.',
+    text: 'Here is the keke. She is old, but she knows Ilorin better than you.',
     reply: 'She looks tired',
   },
   {
