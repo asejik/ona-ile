@@ -48,19 +48,19 @@ const time = (s: number) => {
 
 export function createTracker(root: HTMLElement): Tracker {
   root.innerHTML = `
-    <p class="eyebrow">Today's page</p>
+    <p class="eyebrow" data-fold="5">Today's page</p>
     <ul class="todo">
       <li data-line="ride"><span class="box" aria-hidden="true"></span><span class="text"></span></li>
-      <li data-line="signs" hidden><span class="box" aria-hidden="true"></span><span class="text"></span></li>
-      <li data-line="goal"><span class="box" aria-hidden="true"></span><span class="text"></span></li>
-      <li data-line="pages"><span class="box" aria-hidden="true"></span><span class="text"></span></li>
+      <li data-line="signs" data-fold="4" hidden><span class="box" aria-hidden="true"></span><span class="text"></span></li>
+      <li data-line="goal" data-fold="3"><span class="box" aria-hidden="true"></span><span class="text"></span></li>
+      <li data-line="pages" data-fold="2"><span class="box" aria-hidden="true"></span><span class="text"></span></li>
     </ul>
     <div class="comfort" hidden>
       <span class="comfort-label">Comfort</span>
       <span class="bar"><i></i></span>
       <span class="comfort-word"></span>
     </div>
-    <p class="respect"></p>`;
+    <p class="respect" data-fold="1"></p>`;
   const line = (k: string) => root.querySelector<HTMLElement>(`[data-line="${k}"]`)!;
   const text = (k: string) => line(k).querySelector<HTMLElement>('.text')!;
   const comfort = root.querySelector<HTMLElement>('.comfort')!;

@@ -32,3 +32,18 @@ export function stackHud(order: HTMLElement[]): void {
     placed.push(new DOMRect(r.left, top, r.width, r.height));
   }
 }
+
+/**
+ * On a phone held sideways the stylesheet limits the height of Today's page (DESIGN §4). Its lines marked
+ * `data-fold` are left out one by one, lowest number first, until the rest fit. Without a limit nothing is.
+ */
+export function foldPage(page: HTMLElement): void {
+  const lines = [...page.querySelectorAll<HTMLElement>('[data-fold]')].sort(
+    (a, b) => Number(a.dataset.fold) - Number(b.dataset.fold),
+  );
+  for (const l of lines) l.classList.remove('folded');
+  for (const l of lines) {
+    if (page.scrollHeight <= page.clientHeight) return;
+    l.classList.add('folded');
+  }
+}

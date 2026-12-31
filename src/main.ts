@@ -38,7 +38,7 @@ import type { MapMark } from './ui/mapdraw';
 import { createMinimap, type Minimap } from './ui/minimap';
 import { createSettingsPanel } from './ui/settings';
 import { createSwipe, STEER_GAIN } from './ui/swipe';
-import { stackHud } from './ui/hudlayout';
+import { foldPage, stackHud } from './ui/hudlayout';
 import { createRoadBoard } from './ui/roadboard';
 import { createTracker } from './ui/tracker';
 import { Obstacles, areaPolygons, type CollisionResult } from './world/collision';
@@ -924,6 +924,7 @@ async function boot(): Promise<void> {
       }
       window.__ona.wardens = wardens.map((w) => ({ name: w.name, phase: w.phase }));
       if (started) tracker.update(ride.tracker(player));
+      foldPage($('tracker'));
       stackHud(hudStack);
       photoBtn.hidden = ride.photoTarget === null || still;
     }
