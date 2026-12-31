@@ -172,7 +172,7 @@ export const LOOKS = {
     jaw: 2,
     nose: 1.08,
   },
-  halimat: {
+  sade: {
     skin: '#7B4A2E',
     hair: '#2A1714',
     style: 'puff',

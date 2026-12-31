@@ -56,13 +56,16 @@ import {
 import type { PotholeHit } from './sim/potholes';
 import type { Wear } from './sim/vehicle';
 import {
+  BISI,
   BREAKDOWN,
   CHALLENGES,
   CHALLENGE_LINES,
+  FIRST_RIDE,
   INTRO,
   LATI,
   LINES,
   CAST,
+  PAGES_FOUND,
   PASSENGERS,
   naira,
   passengerWho,
@@ -386,8 +389,18 @@ export function createRideLoop(d: RideDeps): RideLoop {
         { label: 'Respect', value: `${r.respect > 0 ? '+' : ''}${r.respect}` },
         { label: 'You earned', value: naira(r.total), total: true },
       ],
-      buttons: [{ label: 'Find the next passenger', onClick: checkStage }],
+      buttons: [{ label: 'Find the next passenger', onClick: () => afterRide(t.pax) }],
     });
+  };
+
+  /** What is said once a ride is paid: Mama Bisi's story the first time she rides, and Mama's call after ride one. */
+  const afterRide = (pax: Passenger) => {
+    const call = () => (state.rides === 1 ? d.dialogs.chain(FIRST_RIDE, checkStage) : checkStage());
+    if (pax.special !== 'bisi' || state.bisiDone) return call();
+    state.bisiDone = true;
+    respect(3);
+    save();
+    d.dialogs.chain(BISI, call);
   };
 
   /** Ends the stage once all it asks for is done; later, a page or Respect can still add a star. */
@@ -412,7 +425,8 @@ export function createRideLoop(d: RideDeps): RideLoop {
     const stage = STAGES[state.stage]!;
     const last = state.stage === SIGN_STAGE;
     const page = d.notebook.findIndex((p) => p.stage === state.stage);
-    d.dialogs.chain(stage.done, () =>
+    const said = [...stage.done, ...(state.pages[page] ? (stage.doneWithPage ?? []) : [])];
+    d.dialogs.chain(said, () =>
       d.dialogs.show({
         who: {
           name: `${stage.name} complete`,
@@ -857,13 +871,8 @@ export function createRideLoop(d: RideDeps): RideLoop {
       if (stepChallenge(dt, player) || checkBoards(player)) {
         // A challenge is on, or its card just opened: no pickups until it is over.
       } else if (trip) {
-        if (stepTrip(trip, dt, onRoad, speed, d.rand)) {
-          if (trip.pax.special === 'bisi' && trip.chatted === 1 && !state.bisiDone) {
-            d.dialogs.toast(LINES.bisi, 'good', 5200, who(trip.pax));
-            state.bisiDone = true;
-            respect(3);
-          } else d.dialogs.toast(pick(LINES.chatter, d.rand), '', 3600, who(trip.pax));
-        }
+        if (stepTrip(trip, dt, onRoad, speed, d.rand))
+          d.dialogs.toast(pick(LINES.chatter, d.rand), '', 3600, who(trip.pax));
         if (signs) {
           const e = stepSignRide(signs, player.x, player.y);
           if (e)
@@ -969,16 +978,17 @@ export function createRideLoop(d: RideDeps): RideLoop {
       d.flash();
       const same = state.pages.filter((_, k) => d.notebook[k]!.stage === place.stage);
       const last = place.stage === SIGN_STAGE;
+      // Stage 1's page brings over the person Baba helped there; the Prologue's third brings a memory back.
+      const scene = last
+        ? () => d.dialogs.chain(STAGE1_LINES.sidi, checkStage)
+        : same.every(Boolean)
+          ? () => d.dialogs.chain(PAGES_FOUND)
+          : null;
       d.dialogs.show({
         who: CAST.baba,
         text: place.note,
         note: `Notebook page restored: ${place.name}${last ? '' : ` · ${same.filter(Boolean).length} of ${same.length}`}`,
-        // Stage 1's page brings over the person Baba helped there.
-        buttons: [
-          last
-            ? { label: 'Next', onClick: () => d.dialogs.chain([STAGE1_LINES.sidi], checkStage) }
-            : { label: 'Keep driving' },
-        ],
+        buttons: [scene ? { label: 'Next', onClick: scene } : { label: 'Keep driving' }],
       });
     },
     restart() {

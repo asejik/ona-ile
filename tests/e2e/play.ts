@@ -12,11 +12,16 @@ export const cityZone = (): Zone =>
  *
  * The game starts at the Low graphics setting unless `graphics` says otherwise: CI draws the 3D game on
  * the CPU, and Low is much quicker. Tests of the performance budget pass 'auto', the real default. A
- * setting the test changes itself is kept across reloads. `path` is the address to load.
+ * setting the test changes itself is kept across reloads. `path` is the address to load. With `cards: 'leave'`
+ * it stops at the first card instead.
  */
 export async function startGame(
   page: Page,
-  { graphics = 'low', path = '/' }: { graphics?: 'low' | 'auto'; path?: string } = {},
+  {
+    graphics = 'low',
+    path = '/',
+    cards = 'read',
+  }: { graphics?: 'low' | 'auto'; path?: string; cards?: 'read' | 'leave' } = {},
 ): Promise<void> {
   if (graphics === 'low') {
     await page.addInitScript(() => {
@@ -30,6 +35,7 @@ export async function startGame(
   await page.locator('#startBtn').click();
   // The first frame after Start can hold the page's main thread for seconds with software WebGL (CI).
   await expect.poll(() => page.evaluate(() => window.__ona.game!.started), { timeout: 30_000 }).toBe(true);
+  if (cards === 'leave') return;
   await closeCards(page);
   // Going on to Stage 1 moves the keke across the city, and the map there may still be loading.
   await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
@@ -48,4 +54,33 @@ export async function closeCards(page: Page, max = 8): Promise<void> {
     await dialog.locator('button').first().click();
   }
   await expect(dialog).toBeHidden();
+}
+
+/** The whole card is on the screen with its buttons in view, and nothing in it is cut off or covered. */
+export async function cardFits(page: Page): Promise<void> {
+  const r = await page.evaluate(() => {
+    const card = document.querySelector('.dialog-card')!;
+    const box = (e: Element) => e.getBoundingClientRect();
+    const c = box(card);
+    const pic = box(card.querySelector('.portrait, .face')!);
+    const name = box(card.querySelector('.nm')!);
+    return {
+      top: c.top,
+      bottom: window.innerHeight - c.bottom,
+      wide: card.scrollWidth - card.clientWidth,
+      nameGap: name.left - pic.right,
+      nameOver: c.right - name.right,
+      sayGap: box(card.querySelector('.say')!).top - pic.bottom,
+      size: [pic.width, pic.height],
+      buttons: [...card.querySelectorAll('button')].map((b) => window.innerHeight - box(b).bottom),
+    };
+  });
+  expect(r.top).toBeGreaterThanOrEqual(0);
+  expect(r.bottom).toBeGreaterThanOrEqual(0);
+  expect(r.wide).toBeLessThanOrEqual(0);
+  expect(r.nameGap).toBeGreaterThan(0);
+  expect(r.nameOver).toBeGreaterThan(0);
+  expect(r.sayGap).toBeGreaterThanOrEqual(0);
+  expect(r.size[0]).toBe(r.size[1]);
+  for (const under of r.buttons) expect(under).toBeGreaterThan(0);
 }

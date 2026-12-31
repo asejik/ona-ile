@@ -18,7 +18,7 @@ const MOODS: Mood[] = ['calm', 'happy', 'annoyed', 'sad'];
 const SPEAKERS: Who[] = [
   ...Object.values(CAST),
   STAGE1_LINES.risi.who,
-  STAGE1_LINES.sidi.who,
+  STAGE1_LINES.sidi[0]!.who,
   ...PASSENGERS.map((p, i) => passengerWho(p, i)),
   ...WARDEN_CAST.map((w) => wardenWho(w.name)),
 ];

@@ -873,6 +873,13 @@ body.page {
   font-weight: 600;
 }
 
+/* The subtitle: what the Yoruba in the line means. */
+.means {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
 .stars {
   display: flex;
   align-items: center;

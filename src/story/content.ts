@@ -15,6 +15,10 @@ export interface Line {
   who: Who;
   text: string;
   mood?: Mood;
+  /** The part of `text` that is in Yoruba, word for word, and what it means: the subtitle under the line. */
+  yoruba?: { says: string; means: string };
+  /** What Ayo answers, on the button. Ayo may be a man or a woman, so no answer or line says which. */
+  reply?: string;
 }
 
 export const CAST = {
@@ -51,7 +55,7 @@ export const PASSENGERS: Passenger[] = [
   { id: 'joke', name: 'Nurse Joke', role: 'Nurse', cloth: '#E9EEF2' },
   { id: 'olaitan', name: 'Mr. Olaitan', role: 'Civil servant', cloth: '#6B6F78' },
   { id: 'ndagi', name: 'Ndagi', role: 'Electrician', cloth: '#D07B2A' },
-  { id: 'halimat', name: 'Halimat', role: 'Hairdresser', cloth: '#7B3FA0' },
+  { id: 'sade', name: 'Sade', role: 'Hairdresser', cloth: '#7B3FA0' },
   { id: 'kareem', name: 'Baba Kareem', role: 'Retired teacher', cloth: '#F2EFE6', cap: '#7A2A2A' },
   { id: 'bisi', name: 'Mama Bisi', role: 'Knew Baba years ago', cloth: '#2A7F7A', special: 'bisi' },
 ];
@@ -99,7 +103,7 @@ export const LINES = {
   ],
   chatter: [
     'This sun ehn. Even the harmattan is sweating.',
-    'My brother, there is a pothole. And another one. And their mother.',
+    'My dear, there is a pothole. And another one. And their mother.',
     "In Lagos you would still be in traffic. Ilorin is sweet, I'm telling you.",
     'Is this keke older than you?',
     'Drop me at the next junction. No, not this one. The next one.',
@@ -133,28 +137,87 @@ export const LINES = {
     'They put that bump there because of drivers like you.',
   ],
   bump: ['Ehn! Gently!', 'Do you want to kill me before my wedding?', 'Haba! This is not Lagos!'],
-  bisi: 'Your Baba carried me to my wedding in 1989 and refused my money. Tell him Bisi greets him.',
 };
 
 export const INTRO: Line[] = [
   {
     who: CAST.baba,
     mood: 'happy',
-    text: 'Ayo! You finally came home. Come, the keke is outside. She is old, but she knows Ilorin better than you.',
+    text: 'Káàbọ̀, ọmọ mi! You finally came home.',
+    yoruba: { says: 'Káàbọ̀, ọmọ mi!', means: 'Welcome, my child!' },
+    reply: 'I am home, Baba',
+  },
+  {
+    who: CAST.baba,
+    text: 'The keke is outside. She is old, but she knows Ilorin better than you.',
+    reply: 'She looks tired',
   },
   {
     who: CAST.mama,
     mood: 'sad',
     text: "Your Baba's medicine has finished, and the pharmacy will not give us credit again. We need ₦5,000.",
+    reply: 'I will drive',
   },
   {
     who: CAST.mama,
     mood: 'annoyed',
     text: 'You want to drive keke in Ilorin with your Lagos brain? You will learn. Respect the wardens and greet people well.',
+    reply: 'Yes, Mama',
   },
   {
     who: CAST.baba,
-    text: 'Take my notebook too. When you pass the places inside it, take a picture for me. My memory is like an old radio now. It needs help to find the station.',
+    text: 'Take my notebook too. When you pass the places inside it, take a picture for me.',
+    reply: 'I will find them',
+  },
+  {
+    who: CAST.baba,
+    mood: 'sad',
+    text: 'My memory is like an old radio now. It needs help to find the station.',
+    reply: 'I will help, Baba',
+  },
+];
+
+/** Mama rings after the very first ride. */
+export const FIRST_RIDE: Line[] = [
+  {
+    who: { ...CAST.mama, role: 'Your grandmother · on the phone' },
+    text: 'Your first passenger! Did you greet them well? Good. Now find another one.',
+    reply: 'Yes, Mama',
+  },
+];
+
+/** Mama Bisi, the person Baba helped in the Prologue, as she gets down. */
+export const BISI: Line[] = [
+  {
+    who: passengerWho(
+      PASSENGERS.find((p) => p.special === 'bisi')!,
+      PASSENGERS.findIndex((p) => p.special === 'bisi'),
+    ),
+    mood: 'happy',
+    text: 'Your Baba carried me to my wedding in 1989 and refused my money. Tell him Bisi greets him.',
+    reply: 'I will tell him',
+  },
+];
+
+/** When the last of the Prologue's three pages is found. */
+export const PAGES_FOUND: Line[] = [
+  {
+    who: CAST.baba,
+    mood: 'happy',
+    text: 'The Post Office. The radio. The market. I can see them again, clear like morning.',
+    reply: 'Tell me more',
+  },
+  {
+    who: CAST.baba,
+    mood: 'sad',
+    text: 'There was one letter I did not deliver. It was my own.',
+    reply: 'Who was it for?',
+  },
+  {
+    who: CAST.baba,
+    text: 'Jẹ́jẹ́ layé gbà. Drive, my child. The road will bring it back.',
+    yoruba: { says: 'Jẹ́jẹ́ layé gbà.', means: 'Life asks for gentleness.' },
+    reply: 'Okay, Baba',
   },
 ];
 
@@ -211,11 +274,18 @@ export const CHALLENGE_LINES = {
 };
 
 export const STAGE_DONE: Line[] = [
-  { who: CAST.mama, mood: 'happy', text: '₦5,000! Ehen. Maybe the Lagos brain is learning.' },
+  {
+    who: CAST.mama,
+    mood: 'happy',
+    text: '₦5,000! Ehen. Maybe the Lagos brain is learning. O ṣé, ọmọ mi.',
+    yoruba: { says: 'O ṣé, ọmọ mi.', means: 'Thank you, my child.' },
+    reply: 'Thank you, Mama',
+  },
   {
     who: CAST.baba,
     mood: 'happy',
-    text: 'Well done, my child. Tomorrow I will show you where the old 504 is sleeping.',
+    text: 'Well done, my child. My old 504 is still sleeping under her cloth. One day I will wake her. Tomorrow, you learn the city.',
+    reply: 'I am ready',
   },
 ];
 

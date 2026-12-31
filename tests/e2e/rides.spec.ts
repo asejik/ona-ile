@@ -44,6 +44,9 @@ test('a full ride: find a passenger nearby, pick up at the kerb, deliver, get pa
   const money = await page.evaluate(() => window.__ona.game!.money);
   expect(money).toBeGreaterThan(0);
   await card.getByRole('button', { name: 'Find the next passenger' }).click();
+  // Mama rings after the very first ride.
+  await expect(card).toContainText('Your first passenger!');
+  await card.getByRole('button', { name: 'Yes, Mama' }).click();
   await expect(card).toBeHidden();
 
   // CORE-4: someone new is waiting close by straight after the drop-off.

@@ -1,34 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
-import { startGame } from './play';
-
-/** The whole card is on the screen with its buttons in view, and nothing in it is cut off or covered. */
-async function cardFits(page: Page): Promise<void> {
-  const r = await page.evaluate(() => {
-    const card = document.querySelector('.dialog-card')!;
-    const box = (e: Element) => e.getBoundingClientRect();
-    const c = box(card);
-    const pic = box(card.querySelector('.portrait, .face')!);
-    const name = box(card.querySelector('.nm')!);
-    return {
-      top: c.top,
-      bottom: window.innerHeight - c.bottom,
-      wide: card.scrollWidth - card.clientWidth,
-      nameGap: name.left - pic.right,
-      nameOver: c.right - name.right,
-      sayGap: box(card.querySelector('.say')!).top - pic.bottom,
-      size: [pic.width, pic.height],
-      buttons: [...card.querySelectorAll('button')].map((b) => window.innerHeight - box(b).bottom),
-    };
-  });
-  expect(r.top).toBeGreaterThanOrEqual(0);
-  expect(r.bottom).toBeGreaterThanOrEqual(0);
-  expect(r.wide).toBeLessThanOrEqual(0);
-  expect(r.nameGap).toBeGreaterThan(0);
-  expect(r.nameOver).toBeGreaterThan(0);
-  expect(r.sayGap).toBeGreaterThanOrEqual(0);
-  expect(r.size[0]).toBe(r.size[1]);
-  for (const under of r.buttons) expect(under).toBeGreaterThan(0);
-}
+import { expect, test } from '@playwright/test';
+import { cardFits, closeCards, startGame } from './play';
 
 test('faces show on cards and on messages while driving', async ({ page, isMobile }) => {
   const where = isMobile ? 'phone' : 'desktop';
@@ -80,7 +51,8 @@ test('faces show on cards and on messages while driving', async ({ page, isMobil
   await expect(card).toContainText('You earned', { timeout: 30_000 });
   await fitsEverySize('ride-end');
   await card.getByRole('button', { name: 'Find the next passenger' }).click();
-  await expect(card).toBeHidden();
+  // Mama rings after the first ride.
+  await closeCards(page);
 
   await expect.poll(() => page.evaluate(() => window.__ona.game!.offers.length)).toBeGreaterThan(0);
   await toPassenger();

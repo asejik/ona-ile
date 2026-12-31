@@ -1,6 +1,6 @@
 /**
  * The story's stages: what each asks for, what it pays and what is said. The Prologue is stage 0. Stage 1 (GERI-1
- * step 3, "Learn the city") is at Geri-Alimi: three rides found by the road signs, a parcel, Kemi's school fees and
+ * step 3, "Learn the city") is at Geri-Alimi: three rides found by the road signs, a parcel, Bola's school fees and
  * a page of Baba's notebook.
  */
 import type { GameState } from '../sim/rides';
@@ -18,8 +18,9 @@ export interface Stage {
   goalMet: string;
   /** Shown on the title card once the stage has begun. */
   about: string;
-  /** Said when every goal is met. */
+  /** Said when every goal is met, and what is added to it if the stage's own page of the notebook was found. */
   done: Line[];
+  doneWithPage?: Line[];
   /** On the card that ends the stage. */
   complete: string;
   restarted: string;
@@ -43,19 +44,39 @@ export const STAGES: readonly Stage[] = [
     name: 'Stage 1',
     area: 'Geri-Alimi',
     goal: 6000,
-    goalLine: "Kemi's fees",
-    goalMet: "Kemi's fees paid",
+    goalLine: "Bola's fees",
+    goalMet: "Bola's fees paid",
     about:
-      "Learn the city at Geri-Alimi. Find your way by the road signs, deliver Iya Risi's parcel, find a page of Baba's notebook, and earn ₦6,000 for your cousin Kemi's school fees.",
+      "Learn the city at Geri-Alimi. Find your way by the road signs, deliver Iya Risi's parcel, find a page of Baba's notebook, and earn ₦6,000 for your cousin Bola's school fees.",
     done: [
-      { who: CAST.mama, mood: 'happy', text: 'Paid, with a receipt. Even the bursar nearly smiled.' },
+      {
+        who: CAST.mama,
+        mood: 'happy',
+        text: 'Paid, with a receipt. Even the bursar nearly smiled.',
+        reply: 'Nearly?',
+      },
       {
         who: CAST.baba,
         mood: 'happy',
         text: 'You read the road and it answered you. Now you are learning Ilorin.',
+        reply: 'Thank you, Baba',
       },
     ],
-    complete: "Kemi's fees are paid and you can find your way by the signs. You can keep driving anywhere.",
+    // Alhaja Sidi has spoken of the friend by then.
+    doneWithPage: [
+      {
+        who: CAST.baba,
+        mood: 'sad',
+        text: 'Two wraps, every morning. So Sidi remembers.',
+        reply: 'Who was he, Baba?',
+      },
+      {
+        who: CAST.baba,
+        text: 'A long road, my child. Not tonight. Come and eat.',
+        reply: 'Okay, Baba',
+      },
+    ],
+    complete: "Bola's fees are paid and you can find your way by the signs. You can keep driving anywhere.",
     restarted: 'Stage 1 restarted. Pick up the passenger ahead and read the signs.',
   },
 ];
@@ -95,11 +116,19 @@ export const STAGE1_LINES = {
     {
       who: CAST.mama,
       mood: 'annoyed',
-      text: "Your cousin Kemi's school fees are due. ₦6,000. The bursar has no sense of humour.",
+      text: "Your cousin Bola's school fees are due. ₦6,000. The bursar has no sense of humour.",
+      reply: '₦6,000. Okay',
     },
     {
       who: CAST.baba,
-      text: 'Today you go to Geri-Alimi. I will not tell you the way. The road has a mouth. Read what it is saying.',
+      text: 'Today you go to Geri-Alimi. I will not tell you the way.',
+      reply: 'Not even small?',
+    },
+    {
+      who: CAST.baba,
+      mood: 'happy',
+      text: 'The road has a mouth. Read what it is saying.',
+      reply: 'I will read it',
     },
   ] satisfies Line[],
   /** Once the keke stands at Geri-Alimi. */
@@ -123,10 +152,19 @@ export const STAGE1_LINES = {
   },
   /** The page, and the person Baba helped, who comes over when the picture is taken. */
   page: 'Before this bridge, four roads used to quarrel here. One rainy evening I stood in the middle and settled the matter myself.',
-  sidi: {
-    who: SIDI,
-    text: 'Every dawn your Baba carried my pots here and refused my money. He always bought two wraps. One for him, one for his friend. I never saw the friend.',
-  } satisfies Line,
+  sidi: [
+    {
+      who: SIDI,
+      mood: 'happy',
+      text: 'Every dawn your Baba carried my pots here and refused my money.',
+      reply: 'That is Baba',
+    },
+    {
+      who: SIDI,
+      text: 'He always bought two wraps. One for him, one for his friend. I never saw the friend.',
+      reply: 'What friend?',
+    },
+  ] satisfies Line[],
 };
 
 /** A place in Baba's notebook, and the stage it belongs to: it can't be found before that stage begins. */
