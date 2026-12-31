@@ -38,7 +38,7 @@ import type { MapMark } from './ui/mapdraw';
 import { createMinimap, type Minimap } from './ui/minimap';
 import { createSettingsPanel } from './ui/settings';
 import { createSwipe, STEER_GAIN } from './ui/swipe';
-import { foldPage, stackHud } from './ui/hudlayout';
+import { foldPage, giveWay, stackHud } from './ui/hudlayout';
 import { createRoadBoard } from './ui/roadboard';
 import { createTracker } from './ui/tracker';
 import { Obstacles, areaPolygons, type CollisionResult } from './world/collision';
@@ -926,6 +926,7 @@ async function boot(): Promise<void> {
       if (started) tracker.update(ride.tracker(player));
       foldPage($('tracker'));
       stackHud(hudStack);
+      giveWay(hintEl, hudStack);
       photoBtn.hidden = ride.photoTarget === null || still;
     }
     requestAnimationFrame(frame);
