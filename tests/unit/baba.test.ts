@@ -1,15 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { SkinnedMesh } from 'three';
+import { blinkAt } from '../../src/render/person';
 import { BONES, buildBaba } from '../../tools/sculpt/baba';
 
 // Baba in 3D (M5): src/render/baba.bin, sculpted by tools/sculpt/baba.ts (`npm run baba`).
 const packed = readFileSync('src/render/baba.bin');
 const file = gunzipSync(packed);
-// The game imports the file by its address; here it is read from the repo.
-vi.mock('../../src/render/baba.bin?url', () => ({ default: 'baba.bin' }));
 const bytes = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength);
 const parse = async () => (await new GLTFLoader().parseAsync(bytes, '')).scene;
 const body = async () => (await parse()).getObjectByName('baba') as SkinnedMesh;
@@ -65,8 +64,7 @@ describe('Baba in 3D', () => {
     }
   });
 
-  it('blinks now and then, and never for long', async () => {
-    const { blinkAt } = await import('../../src/render/baba');
+  it('blinks now and then, and never for long', () => {
     let shut = 0;
     for (let t = 0; t < 60; t += 0.01) shut += blinkAt(t) > 0.5 ? 0.01 : 0;
     expect(shut).toBeGreaterThan(1);

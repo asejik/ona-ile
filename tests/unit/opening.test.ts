@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { BEYOND_M, VIEW_M, frameBeside, openingPlace } from '../../src/story/opening';
+import {
+  APART,
+  BEYOND_M,
+  VIEW_M,
+  aimAt,
+  frameBeside,
+  listening,
+  openingPlace,
+} from '../../src/story/opening';
 
 // Where the opening scene with Baba in 3D plays (M5): a road 12 m wide running east, its right side to the south.
 const start = { x: 100, y: 50, h: 0 };
@@ -61,6 +69,47 @@ describe('the opening place', () => {
     expect(openingPlace(start, HALF, clear, open, VIEW_M.upright)!.baba.x).not.toBe(first.x);
   });
 
+  it('puts Mama beside Baba, away from the road and the keke, and both facing Ayo', () => {
+    const { keke, baba, mama } = openingPlace(start, HALF, open, open, VIEW_M.upright, true)!;
+    expect(Math.hypot(mama!.x - baba.x, mama!.y - baba.y)).toBeCloseTo(APART, 5);
+    expect(mama!.y).toBeLessThan(baba.y);
+    expect(Math.hypot(mama!.x - keke.x, mama!.y - keke.y)).toBeGreaterThan(
+      Math.hypot(baba.x - keke.x, baba.y - keke.y),
+    );
+    expect(Math.abs(mama!.h - baba.h)).toBeLessThan(0.3);
+    expect(openingPlace(start, HALF, open, open)!.mama).toBeNull();
+  });
+
+  it('needs room for both of them, where they stand and in front of them', () => {
+    const first = openingPlace(start, HALF, open, open, VIEW_M.upright, true)!;
+    const her = first.mama!;
+    for (const far of [0, 5]) {
+      const pole = { x: her.x + Math.cos(first.baba.h) * far, y: her.y + Math.sin(first.baba.h) * far };
+      const clear = (x: number, y: number, r: number) => Math.hypot(x - pole.x, y - pole.y) > r;
+      expect(openingPlace(start, HALF, clear, open, VIEW_M.upright, true)!.baba.x).not.toBe(first.baba.x);
+      // Baba alone has room there.
+      expect(openingPlace(start, HALF, clear, open)!.baba.x).toBe(first.baba.x);
+    }
+  });
+
+  it('looks at whoever speaks, between them for both, and at Baba when he is alone', () => {
+    const { baba, mama } = openingPlace(start, HALF, open, open, VIEW_M.upright, true)!;
+    const from = (who: { x: number; y: number }, shot: 'baba' | 'mama' | 'both') => {
+      const at = aimAt({ baba, mama }, shot);
+      return Math.hypot(at.x - who.x, at.y - who.y);
+    };
+    expect(from(baba, 'baba')).toBeLessThan(0.15);
+    expect(from(mama!, 'mama')).toBeLessThan(0.15);
+    expect(from(baba, 'both')).toBeGreaterThan(0.2);
+    expect(from(mama!, 'both')).toBeGreaterThan(0.2);
+    expect(aimAt({ baba, mama: null }, 'both')).toBe(baba);
+  });
+
+  it('has the one who listens sad at sad news, and calm otherwise', () => {
+    expect(listening('sad')).toBe('sad');
+    for (const mood of ['happy', 'calm', 'annoyed'] as const) expect(listening(mood)).toBe('calm');
+  });
+
   it('puts Baba above the card on an upright phone, and to its left on a wide screen', () => {
     const phone = frameBeside({ left: 16, top: 320 }, 360, 640);
     expect(phone).toMatchObject({ x: 180, y: 160 });
@@ -68,5 +117,7 @@ describe('the opening place', () => {
     expect(wide).toMatchObject({ x: 350, y: 360 });
     expect(wide.scale).toBeGreaterThan(phone.scale);
     expect(frameBeside(null, 360, 640)).toMatchObject({ x: 180, y: 320 });
+    // Two people take more room, so they are smaller.
+    expect(frameBeside({ left: 16, top: 320 }, 360, 640, true).scale).toBeLessThan(phone.scale);
   });
 });

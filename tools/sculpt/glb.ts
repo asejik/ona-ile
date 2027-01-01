@@ -117,7 +117,7 @@ export function writeGlb(fig: Figure): Uint8Array<ArrayBuffer> {
     };
   });
   const json = {
-    asset: { version: '2.0', generator: 'ona-ile tools/build_baba.mjs' },
+    asset: { version: '2.0', generator: 'ona-ile tools/build_person.mjs' },
     extensionsUsed: ['KHR_mesh_quantization'],
     extensionsRequired: ['KHR_mesh_quantization'],
     scene: 0,
