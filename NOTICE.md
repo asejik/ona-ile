@@ -81,10 +81,10 @@ office, Ilorin, Kwara State" by Onyeike Izuchi, 2022, Wikimedia Commons, CC BY-S
 (https://commons.wikimedia.org/wiki/File:General_Post_office,_Ilorin,_Kwara_State.jpg). No part of the photograph is in
 the game or this repository. The model carries the building's name, and no logo or emblem of the postal service.
 
-## Baba in 3D
+## Baba and Mama in 3D
 
-`src/render/baba.bin` is our own work, sculpted in code (`tools/sculpt/`) after the game's own drawn portrait. No
-model, scan, photograph or generated picture was used.
+`src/render/baba.bin` and `src/render/mama.bin` are our own work, sculpted in code (`tools/sculpt/`) after the
+game's own drawn portraits. No model, scan, photograph or generated picture was used.
 
 ## Heights: Copernicus DEM GLO-30
 

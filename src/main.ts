@@ -18,7 +18,7 @@ import {
 import { createHawkers, createWaiting, standAt, stepHawkers } from './sim/standing';
 import { QUALITY, effectiveQuality, loadSettings, saveSettings } from './platform/settings';
 import { browserStore } from './platform/storage';
-import type { BabaView } from './render/baba';
+import type { PersonView } from './render/person';
 import { createMarkers } from './render/markers';
 import { createScene, type GameScene } from './render/scene';
 import { bumpHit, placeBumps, SpeedBumps } from './sim/bumps';
@@ -26,7 +26,15 @@ import { Potholes } from './sim/potholes';
 import { createTraffic, keepTrafficNear, pushOutOfTraffic, stepTraffic, TrafficRing } from './sim/traffic';
 import { createVehicle, KEKE, stepVehicle, type VehicleState } from './sim/vehicle';
 import { CAST, CHALLENGES, type Line } from './story/content';
-import { VIEW_M, frameBeside, openingPlace } from './story/opening';
+import {
+  LISTENER_TURN,
+  VIEW_M,
+  aimAt,
+  frameBeside,
+  listening,
+  openingPlace,
+  type Shot,
+} from './story/opening';
 import { STAGES, notebookPlaces, pagesSoFar } from './story/stages';
 import { createWardens, nearestWarden, secondsLeft, stepWardens, wardenRules } from './sim/wardens';
 import { createSound } from './ui/audio';
@@ -88,8 +96,9 @@ interface DebugHandle {
   bumps?: readonly { x: number; y: number; h: number; hw: number }[];
   /** Sellers, people waiting and hawkers in sight (REAL-2), for tests. */
   standing?: { x: number; y: number; load: boolean }[];
-  /** Where Baba stands while the opening plays (M5), or null, for tests. */
+  /** Where Baba and Mama stand while the opening plays (M5), or null, for tests. */
   baba?: { x: number; y: number } | null;
+  mama?: { x: number; y: number } | null;
   /** People on foot (REAL-2), for tests. */
   people?: { x: number; y: number; crossing: boolean }[];
   cars?: [number, number][];
@@ -165,8 +174,8 @@ function streamRadii(fogFar: number) {
 const PEOPLE_NEAR = 170;
 const PEOPLE_FAR = 290;
 
-/** The longest the opening waits for Baba to load. */
-const BABA_WAIT_MS = 1500;
+/** The longest the opening waits for Baba and Mama to load. */
+const PEOPLE_WAIT_MS = 1500;
 
 /** Fixed seed: kiosks, trees and traffic are the same on every device and every visit. */
 const WORLD_SEED = 20261113;
@@ -542,60 +551,81 @@ async function boot(): Promise<void> {
   const flashEl = $('flash');
   markers.setWorkshops(workshops);
 
-  // M5: Baba in 3D, for the opening. Loaded behind the title screen; if he can't be, the scene plays without him.
-  let baba: BabaView | null = null;
-  /** ... and while it plays. */
-  let inScene: BabaView | null = null;
+  // M5: Baba and Mama in 3D, for the opening. Loaded behind the title screen; whoever can't be is not in the scene,
+  // and without Baba it plays as cards only.
+  const loaded: { baba: PersonView | null; mama: PersonView | null } = { baba: null, mama: null };
+  /** ... and while it plays: Baba, then Mama. */
+  let inScene: (PersonView | null)[] = [];
   let fetching: Promise<void> | null = null;
-  const fetchBaba = () =>
-    (fetching ??= import('./render/baba')
-      .then(async ({ loadBaba }) => {
-        baba = await loadBaba();
-      })
-      .catch(() => {
-        fetching = null;
-      }));
+  const fetchPeople = () =>
+    (fetching ??= Promise.allSettled([
+      import('./render/baba').then(async (m) => (loaded.baba ??= await m.loadBaba())),
+      import('./render/mama').then(async (m) => (loaded.mama ??= await m.loadMama())),
+    ]).then((all) => {
+      // Whoever did not come is asked again for a new game.
+      if (all.some((r) => r.status === 'rejected')) fetching = null;
+    }));
   const opening: RideDeps['opening'] = () => {
-    const view = baba;
+    const { baba, mama } = loaded;
     const near = [...people, ...standingAround(start.x, start.y), ...npcs, ...wardens];
-    const place =
-      view &&
+    const findPlace = (together: boolean) =>
       openingPlace(
         start,
         roads.segments[roads.nearest(start.x, start.y).seg]!.hw,
         (x, y, r) => !collide(x, y, r).hit && near.every((o) => Math.hypot(o.x - x, o.y - y) > r + 0.6),
         (x, y, r) => !solid.collide(x, y, r).hit,
         window.innerWidth > window.innerHeight ? VIEW_M.wide : VIEW_M.upright,
+        together,
       );
-    if (!view || !place) return { said: () => {}, end: () => {} };
-    const { baba: at } = place;
-    view.object.position.set(at.x, terrain.heightAt(at.x, at.y), -at.y);
-    // He is sculpted facing the camera's side (+z), which is `h` = -90 degrees on the map.
-    view.object.rotation.y = at.h + Math.PI / 2;
-    scene.three.add(view.object);
+    const place = baba && ((mama && findPlace(true)) || findPlace(false));
+    if (!baba || !place) return { said: () => {}, end: () => {} };
+    inScene = [baba, place.mama && mama];
+    [place.baba, place.mama].forEach((at, i) => {
+      const who = inScene[i];
+      if (!who || !at) return;
+      who.object.position.set(at.x, terrain.heightAt(at.x, at.y), -at.y);
+      // They are sculpted facing the camera's side (+z), which is `h` = -90 degrees on the map.
+      who.object.rotation.y = at.h + Math.PI / 2;
+      scene.three.add(who.object);
+    });
     const overlay = $('dialog');
     overlay.classList.add('scene');
     $('hud').hidden = true;
+    let shot: Shot = 'both';
     scene.closeUp({
       keke: place.keke,
-      at,
-      frame: () =>
-        frameBeside(
+      view: () => ({
+        at: aimAt(place, shot),
+        frame: frameBeside(
           overlay.querySelector('.card')?.getBoundingClientRect() ?? null,
           window.innerWidth,
           window.innerHeight,
+          shot === 'both' && !!place.mama,
         ),
+      }),
     });
-    inScene = view;
+    /** Both are in the picture until Mama first speaks; then the camera is on whoever does. */
     const said = (line: Line) => {
-      const his = line.who === CAST.baba;
-      view.feel(his ? (line.mood ?? 'calm') : 'calm');
-      if (his) view.nod();
+      const speaks = line.who === CAST.mama ? 'mama' : 'baba';
+      if (speaks === 'mama' || shot !== 'both') shot = place.mama ? speaks : 'baba';
+      const mood = line.mood ?? 'calm';
+      inScene.forEach((who, i) => {
+        if ((i === 1) === (speaks === 'mama')) {
+          who?.speak(mood);
+          who?.look(0);
+        } else {
+          who?.feel(listening(mood));
+          // Towards the other: Mama is on Baba's left.
+          if (place.mama) who?.look(i ? -LISTENER_TURN : LISTENER_TURN);
+        }
+      });
     };
     const end = () => {
-      inScene = baba = fetching = null;
-      scene.three.remove(view.object);
-      view.dispose();
+      for (const who of inScene) if (who) scene.three.remove(who.object);
+      baba.dispose();
+      mama?.dispose();
+      loaded.baba = loaded.mama = fetching = null;
+      inScene = [];
       overlay.classList.remove('scene');
       $('hud').hidden = false;
       scene.closeUp(null);
@@ -785,9 +815,9 @@ async function boot(): Promise<void> {
     if (starting) return;
     starting = true;
     sound.unlock();
-    // Baba is usually here by now; a slow network gets a moment more, and then the opening goes on without him.
+    // Baba and Mama are usually here by now; a slow network gets a moment more, and then the opening goes on without.
     if (fresh || !ride.state.introDone)
-      await Promise.race([fetchBaba(), new Promise((r) => setTimeout(r, BABA_WAIT_MS))]);
+      await Promise.race([fetchPeople(), new Promise((r) => setTimeout(r, PEOPLE_WAIT_MS))]);
     titleEl.hidden = true;
     $('hud').hidden = false;
     started = true;
@@ -795,7 +825,7 @@ async function boot(): Promise<void> {
     ride.begin(fresh);
   };
   showProgress();
-  if (!ride.state.introDone) void fetchBaba();
+  if (!ride.state.introDone) void fetchPeople();
   $('startBtn').addEventListener('click', () => void begin(false));
   $('newBtn').addEventListener('click', () => void begin(true));
 
@@ -897,7 +927,7 @@ async function boot(): Promise<void> {
     const still = paused();
     sound.engine(still ? 0 : Math.abs(player.v), still ? 0 : input.gas - input.brake);
     markers.update(player, time, level.level);
-    inScene?.update(dt, reducedMotion());
+    for (const who of inScene) who?.update(dt, reducedMotion());
     scene.render(player, dt, level.level);
     minimap.draw(player, wardens, dt, liveMarks(), ride.route?.pts);
     hudTimer -= realDt;
@@ -949,9 +979,14 @@ async function boot(): Promise<void> {
     configurable: true,
     get: () => people.map((p) => ({ x: p.x, y: p.y, crossing: isCrossing(p) })),
   });
-  Object.defineProperty(window.__ona, 'baba', {
-    configurable: true,
-    get: () => inScene && { x: inScene.object.position.x, y: -inScene.object.position.z },
+  (['baba', 'mama'] as const).forEach((name, i) => {
+    Object.defineProperty(window.__ona, name, {
+      configurable: true,
+      get: () => {
+        const at = inScene[i]?.object.position;
+        return at ? { x: at.x, y: -at.z } : null;
+      },
+    });
   });
   // M5d: the speed bumps, for tests.
   Object.defineProperty(window.__ona, 'bumps', { configurable: true, get: () => bumps.list });

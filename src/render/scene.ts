@@ -47,12 +47,14 @@ const CLOSE_EYE = 1.42;
 /** It starts this much further away and moves in over these seconds. */
 const PUSH_IN = { from: 1.3, seconds: 3 };
 
-/** A scene with a person in it (M5): the keke is drawn at `keke`, and the camera looks `at` the person's face. */
+/** ... and goes from one person to another most of the way in about this long, in seconds. */
+const PAN_S = 0.35;
+
+/** A scene with people in it (M5): the keke is drawn at `keke`, and the camera looks at somebody's face. */
 export interface CloseUp {
   keke: Pose;
-  at: Pose;
-  /** Where on the screen the person goes. Read each frame. */
-  frame: () => Frame;
+  /** Where the camera looks, and where on the screen that goes. Read each frame. */
+  view: () => { at: Pose; frame: Frame };
 }
 
 export interface SceneWorld {
@@ -228,12 +230,20 @@ export function createScene(
 
   let close: CloseUp | null = null;
   let closeFor = 0;
+  /** What the close-up shows now, on its way to what it should show: a place, and a size in pixels to a metre. */
+  let aim: { x: number; y: number; scale: number } | null = null;
   /** The close-up's camera: level with the person's face, as far off as makes them fit their part of the screen. */
-  const placeClose = ({ at, frame }: CloseUp) => {
+  const placeClose = ({ view }: CloseUp, dt: number) => {
     const [w, h] = [canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight];
-    const f = frame();
+    const { at: to, frame: f } = view();
+    const ease = aim && !opts.reducedMotion() ? 1 - Math.exp(-dt / PAN_S) : 1;
+    aim ??= { x: to.x, y: to.y, scale: f.scale };
+    aim.x += (to.x - aim.x) * ease;
+    aim.y += (to.y - aim.y) * ease;
+    aim.scale += (f.scale - aim.scale) * ease;
+    const at = { ...aim, h: to.h };
     const left = opts.reducedMotion() ? 0 : Math.max(0, 1 - closeFor / PUSH_IN.seconds) ** 3;
-    const far = h / (2 * Math.tan((CLOSE_FOV * Math.PI) / 360) * f.scale);
+    const far = h / (2 * Math.tan((CLOSE_FOV * Math.PI) / 360) * at.scale);
     const dist = far * (1 + (PUSH_IN.from - 1) * left);
     const foot = ground(at.x, at.y);
     const [x, y] = [at.x + Math.cos(at.h) * dist, at.y + Math.sin(at.h) * dist];
@@ -285,6 +295,7 @@ export function createScene(
     closeUp(next) {
       close = next;
       closeFor = 0;
+      aim = null;
       // Whoever the scene is with looks at Ayo, who sees it through the camera.
       ayo.visible = !next;
       castShadows(next ? CLOSE_SHADOWS : SHADOWS);
@@ -353,7 +364,7 @@ export function createScene(
       const lx = p.x + Math.cos(p.h) * 4;
       const ly = p.y + Math.sin(p.h) * 4;
       camera.lookAt(lx, terrain.heightAt(lx, ly, level) + 1.3, -ly);
-      if (close) placeClose(close);
+      if (close) placeClose(close, dt);
 
       sight.from(camera);
       traffic.update();
