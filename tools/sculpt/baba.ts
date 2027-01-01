@@ -37,18 +37,19 @@ const H = 1.4;
 /** The middle of each eye, on his left; the right one mirrors it. */
 const EYES: Vec = [0.06, H + 0.043, 0.122];
 /**
- * His arms as sculpted. The right one hangs at rest. The left one is held out to the side, half way between
- * hanging and waving, so that the sleeve bends about as much either way.
+ * His arms as sculpted. The left one hangs at rest. The right one, which he waves with (a greeting with the left
+ * hand can be taken as rude), is held out to the side, half way between hanging and waving, so that the sleeve
+ * bends about as much either way.
  */
-const LEFT: [Vec, Vec, Vec] = [
-  [0.17, 1.06, 0],
-  [0.32, 0.93, 0.01],
-  [0.5, 0.9, 0.03],
-];
 const RIGHT: [Vec, Vec, Vec] = [
   [-0.17, 1.06, 0],
-  [-0.3, 0.87, 0],
-  [-0.27, 0.75, 0.1],
+  [-0.32, 0.93, 0.01],
+  [-0.5, 0.9, 0.03],
+];
+const LEFT: [Vec, Vec, Vec] = [
+  [0.17, 1.06, 0],
+  [0.3, 0.87, 0],
+  [0.27, 0.75, 0.1],
 ];
 
 export const BONES: Bone[] = [
@@ -56,8 +57,8 @@ export const BONES: Bone[] = [
   { name: 'chest', parent: 'root', at: [0, 0.72, 0] },
   { name: 'head', parent: 'chest', at: [0, 1.2, -0.01] },
   { name: 'lids', parent: 'head', at: [0, EYES[1], EYES[2]] },
-  { name: 'arm', parent: 'chest', at: LEFT[0] },
-  { name: 'forearm', parent: 'arm', at: LEFT[1] },
+  { name: 'arm', parent: 'chest', at: RIGHT[0] },
+  { name: 'forearm', parent: 'arm', at: RIGHT[1] },
 ];
 const bone = (name: string) => BONES.findIndex((b) => b.name === name);
 type Hold = [number, number][];
@@ -266,7 +267,7 @@ function hand(c: Vec, dir: Vec, thumb: 1 | -1): Shape {
 }
 
 function bodyParts(): Part[] {
-  const [shoulder, elbow, wrist] = LEFT;
+  const [shoulder, elbow, wrist] = RIGHT;
   const fold: Shape = (x, y, z) =>
     0.0065 * Math.sin(Math.atan2(x, z) * 9 + y * 5) * clamp01((1 - y) * 2.2) * ramp(0.3, 0.2, Math.abs(x));
   const skirt: Shape = (x, y, z) => {
@@ -283,7 +284,7 @@ function bodyParts(): Part[] {
   const upperArm = rod(shoulder, elbow, 0.085, 0.082);
   const lowerArm = rod(elbow, wrist, 0.08, 0.094);
   const sleeve = join(0.05, upperArm, lowerArm);
-  const restSleeve = join(0.05, rod(RIGHT[0], RIGHT[1], 0.085), rod(RIGHT[1], RIGHT[2], 0.083, 0.098));
+  const restSleeve = join(0.05, rod(LEFT[0], LEFT[1], 0.085), rod(LEFT[1], LEFT[2], 0.083, 0.098));
   // Each cuff is a flat cut across the arm, hollow inside, so its edge is clean.
   const along = (from: Vec, to: Vec): Vec => {
     const l = length(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
@@ -300,7 +301,7 @@ function bodyParts(): Part[] {
   };
   const neckHole = rod([0, 1.1, 0.02], [0, 1.3, 0.03], 0.082, 0.1);
   const loose = join(0.06, trunk, sleeve, restSleeve);
-  const holes = join(0.001, neckHole, cuff(elbow, wrist), cuff(RIGHT[1], RIGHT[2]));
+  const holes = join(0.001, neckHole, cuff(elbow, wrist), cuff(LEFT[1], LEFT[2]));
   const cloth: Shape = (x, y, z) => loose(x, y, z) + fold(x, y, z);
   const top = cut(cut(cloth, holes, 0.016), hem, 0.03);
 
@@ -316,8 +317,8 @@ function bodyParts(): Part[] {
     const d = along(from, to);
     return [0, 1, 2].map((i) => to[i]! + d[i]! * by) as unknown as Vec;
   };
-  const left = hand(step(elbow, wrist, 0.075), along(elbow, wrist), 1);
-  const right = hand(step(RIGHT[1], RIGHT[2], 0.075), [0.05, -1, 0.42], -1);
+  const right = hand(step(elbow, wrist, 0.075), along(elbow, wrist), -1);
+  const left = hand(step(LEFT[1], LEFT[2], 0.075), [-0.05, -1, 0.42], 1);
   const feet = both(
     join(0.03, ellipsoid([0.105, 0.055, 0.045], [0.047, 0.04, 0.1]), rod([0.1, 0.06, -0.02], [0.1, 0.14, -0.01], 0.042)),
   );
@@ -334,7 +335,7 @@ function bodyParts(): Part[] {
   return [
     {
       shape: top,
-      box: [[-0.44, 0.42, -0.32], [0.6, 1.36, 0.32]],
+      box: [[-0.6, 0.42, -0.32], [0.44, 1.36, 0.32]],
       step: 0.0125,
       slack: 0.0013,
       colour: CLOTH,
@@ -352,8 +353,8 @@ function bodyParts(): Part[] {
     { shape: collar, box: [[-0.14, 1.03, -0.13], [0.14, 1.24, 0.15]], step: 0.0065, slack: 0.0007, colour: GOLD, hold: only(CHEST), under: top },
     { shape: placket, box: [[-0.03, 0.87, 0.08], [0.03, 1.13, 0.24]], step: 0.006, slack: 0.0007, colour: GOLD, hold: only(CHEST), under: join(0.001, top, collar) },
     { shape: legs, box: [[-0.22, 0.05, -0.13], [0.22, 0.64, 0.13]], step: 0.012, slack: 0.0017, colour: TROUSERS, hold: only(ROOT), under: cut(loose, hem) },
-    { shape: left, box: [[0.44, 0.75, -0.08], [0.74, 1.05, 0.14]], step: 0.006, slack: 0.0008, colour: SKIN, hold: only(FOREARM), under: top },
-    { shape: right, box: [[-0.36, 0.45, 0.02], [-0.16, 0.78, 0.3]], step: 0.006, slack: 0.0008, colour: SKIN, hold: only(CHEST), under: top },
+    { shape: right, box: [[-0.74, 0.75, -0.08], [-0.44, 1.05, 0.14]], step: 0.006, slack: 0.0008, colour: SKIN, hold: only(FOREARM), under: top },
+    { shape: left, box: [[0.16, 0.45, 0.02], [0.36, 0.78, 0.3]], step: 0.006, slack: 0.0008, colour: SKIN, hold: only(CHEST), under: top },
     { shape: feet, box: [[-0.18, 0, -0.1], [0.18, 0.2, 0.17]], step: 0.009, slack: 0.0011, colour: SKIN, hold: only(ROOT), under: join(0.001, legs, sandals) },
     { shape: sandals, box: [[-0.19, -0.01, -0.12], [0.19, 0.12, 0.19]], step: 0.0065, slack: 0.0008, colour: SANDALS, hold: only(ROOT), under: feet },
   ];

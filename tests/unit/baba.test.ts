@@ -41,6 +41,13 @@ describe('Baba in 3D', () => {
     expect(mesh.skeleton.bones.map((b) => b.name)).toEqual(BONES.map((b) => b.name));
   });
 
+  it('waves with his right hand', async () => {
+    const mesh = await body();
+    // He faces +z, so his right is the side below zero.
+    const arm = mesh.skeleton.bones.find((b) => b.name === 'arm')!;
+    expect(arm.position.x).toBeLessThan(-0.1);
+  });
+
   it('can look calm and sad, which move his face and nothing below his neck', async () => {
     const mesh = await body();
     expect(Object.keys(mesh.morphTargetDictionary!)).toEqual(['calm', 'sad']);

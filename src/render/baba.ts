@@ -19,9 +19,9 @@ export interface BabaView {
   dispose(): void;
 }
 
-/** How his left arm turns, in radians: hanging, and raised to wave. He is sculpted half way between the two. */
-const REST = { arm: -0.55, forearm: -0.62, twist: -0.5 };
-const RAISED = { arm: 0.45, forearm: 1.05, twist: 0 };
+/** How his right arm turns, in radians: hanging, and raised to wave. He is sculpted half way between the two. */
+const REST = { arm: 0.55, forearm: 0.62, twist: 0.5 };
+const RAISED = { arm: -0.45, forearm: -1.05, twist: 0 };
 /** He waves from and until these many seconds into the scene, this fast and this far. */
 const WAVE = { from: 0.5, until: 3.6, speed: 9, reach: 0.26 };
 /** Seconds between blinks, over and over, how long one takes, and how far his lids turn. */
